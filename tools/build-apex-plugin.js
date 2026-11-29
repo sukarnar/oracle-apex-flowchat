@@ -109,7 +109,8 @@ const CHAT = {
     { seq: 1, prompt: 'Flow', type: 'TEXT', def: '', req: true, translatable: false,
       help: 'The flow id (FC_FLOWS), e.g. loan_application. The latest published version runs unless Version is set.' },
     { seq: 2, prompt: 'Version', type: 'INTEGER', def: '', req: false,
-      help: 'Pin a published version of the flow. Leave empty for the latest published version.' },
+      help: 'Pin a published version of the flow. Leave empty for the latest published version. ' +
+            'With Resume on, a saved conversation on another version (an older one after you publish) starts again on this one.' },
     { seq: 3, prompt: 'Heading', type: 'TEXT', def: 'Assistant', req: false, translatable: true,
       help: 'Title in the chat header.' },
     { seq: 4, prompt: 'Subheading', type: 'TEXT', def: "I'll fill in the form with you", req: false, translatable: true,
@@ -196,32 +197,61 @@ begin
   return l_result;
 end render;
 
--- x04 = start: starts the region's flow (the flow id and version the browser sends are ignored).
--- x04 = input: continues a conversation, only one of the region's flow.
+-- x04 = start: starts the region's flow (the flow id and version the browser sends are ignored):
+--   the Version attribute, or the latest published version when it is empty.
+-- x04 = input: continues a conversation, only one of the region's flow. A resume (after a page
+--   reload) of a conversation on another version than a new start would use is refused, so the
+--   widget starts again on that version: publishing a new version reaches people straight away.
 function ajax (
   p_region in apex_plugin.t_region,
   p_plugin in apex_plugin.t_plugin )
   return apex_plugin.t_region_ajax_result
 is
   l_flow   varchar2(100) := p_region.attribute_01;
-  l_n      pls_integer;
+  l_sid    varchar2(32)  := substr(apex_application.g_x01, 1, 32);
+  l_ver    number;
+  l_want   number;
+  l_cmd    varchar2(30);
   l_result apex_plugin.t_region_ajax_result;
 begin
   if apex_application.g_x04 = 'start' then
     apex_application.g_x01 := l_flow;
     apex_application.g_x03 := p_region.attribute_02;
     fc_engine.apex_start;
-  else
-    select count(*) into l_n
+    return l_result;
+  end if;
+
+  begin
+    select version into l_ver
       from fc_sessions
-     where session_id = substr(apex_application.g_x01, 1, 32)
+     where session_id = l_sid
        and flow_id = l_flow;
-    if l_n = 0 then
-      fc_engine.http_out('{"error":"This conversation does not belong to this chat region. Please start again."}');
+  exception when no_data_found then
+    fc_engine.http_out('{"error":"This conversation does not belong to this chat region. Please start again."}');
+    return l_result;
+  end;
+
+  begin
+    l_cmd := lower(json_object_t.parse(nvl(apex_application.g_x02, '{}')).get_string('command'));
+  exception when others then
+    l_cmd := null;
+  end;
+  if l_cmd = 'resume' then
+    if trim(p_region.attribute_02) is not null then
+      l_want := to_number(trim(p_region.attribute_02));
     else
-      fc_engine.apex_input;
+      select max(version) into l_want
+        from fc_flow_versions
+       where flow_id = l_flow and status = 'PUBLISHED';
+    end if;
+    if l_want is not null and l_want <> l_ver then
+      -- the widget forgets the saved conversation and starts a new one
+      fc_engine.http_out('{"error":"A different version of this flow is in use. Starting again."}');
+      return l_result;
     end if;
   end if;
+
+  fc_engine.apex_input;
   return l_result;
 end ajax;
 `

@@ -284,7 +284,7 @@ Run `my_flow.sql`. Each run creates a new version. Sessions that have already st
    | Attribute | |
    |---|---|
    | **Flow** | the flow id, e.g. `loan_application` (required) |
-   | **Version** | pins a published version; empty = the latest published |
+   | **Version** | pins a published version; empty = the latest published (a resumed conversation on an older version starts again on the latest) |
    | **Heading**, **Subheading** | header text (translatable) |
    | **Context** | page values read at start: `customer_id:P10_CUSTOMER_ID,dept:P10_DEPT` |
    | **When Finished** | Nothing (the flow's Submit node saved it), Submit Page (with **Submit Request**, default `FC_COMPLETE`), or Reload Page |
@@ -798,7 +798,12 @@ as `p_version`. A conversation always stays on the version it started with.
   "Welcome back…" (the flow's `resumeText`), asks the current question again and re-sends every value,
   so the page's fields are filled in again. Nothing in the conversation changes.
 - If the conversation has expired, finished, or belongs to another APEX session, the widget silently
-  starts a new one. The browser storage holds the transcript as the user saw it, so leave `resume`
+  starts a new one.
+- **Chat region plug-in:** a resumed conversation must be on the version a new one would get: the
+  region's **Version**, or the latest published version when that's empty. After you publish a new
+  version (or change the pinned one), a saved conversation on the old version is dropped on the next
+  reload and a new one starts on the current version. Conversations already open in a page carry on
+  on their version until they end or the page is reloaded. The browser storage holds the transcript as the user saw it, so leave `resume`
   off on shared computers if answers are sensitive.
 
 ### Debug logging
