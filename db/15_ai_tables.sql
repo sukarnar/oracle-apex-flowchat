@@ -51,12 +51,14 @@ begin
       title_template    varchar2(4000),
       subtitle_template varchar2(4000),
       request        clob,
+      card           clob,
       enabled        varchar2(1)    default 'Y' not null,
       constraint fc_ai_tools_pk primary key (tool_id),
       constraint fc_ai_tools_id_ck check (regexp_like(tool_id, '^[a-z][a-z0-9_]{0,63}$')),
       constraint fc_ai_tools_type_ck check (tool_type in ('CONNECTOR', 'LOV', 'SEARCH', 'REST')),
       constraint fc_ai_tools_par_ck check (parameters is json),
       constraint fc_ai_tools_req_ck check (request is json),
+      constraint fc_ai_tools_card_ck check (card is json),
       constraint fc_ai_tools_w_ck check (is_write in ('Y', 'N') and needs_confirm in ('Y', 'N') and enabled in ('Y', 'N'))
     )]');
   ddl('FC_AI_SKILLS', q'[
@@ -89,6 +91,18 @@ begin
 end;
 /
 
+-- Agent cards (show_card): added to installs made before them
+declare
+  l_n pls_integer;
+begin
+  select count(*) into l_n from user_tab_columns where table_name = 'FC_AI_TOOLS' and column_name = 'CARD';
+  if l_n = 0 then
+    execute immediate 'alter table fc_ai_tools add (card clob constraint fc_ai_tools_card_ck check (card is json))';
+    dbms_output.put_line('FC_AI_TOOLS.CARD added');
+  end if;
+end;
+/
+
 -- REST tools (TOOL_TYPE = 'REST', REQUEST): added to installs made before them
 declare
   l_n pls_integer;
@@ -115,6 +129,7 @@ end;
 /
 
 comment on column fc_ai_tools.title_template is 'SEARCH tools: the title of each card pick_record shows, e.g. {{last_name}}, {{first_name}} (default: the first three values)';
+comment on column fc_ai_tools.card is 'Read-only tools: how show_card lays out the result, JSON {title, layout: stats|facts|list|table, from, fields, itemTitle, itemSubtitle, badge, badgeStyles}. Null = no card';
 comment on column fc_ai_tools.subtitle_template is 'SEARCH tools: the card subtitle, e.g. {{department}}';
 comment on column fc_ai_providers.base_url is 'Up to and including /v1, e.g. https://llm.corp.local/v1 (the engine adds /chat/completions)';
 comment on column fc_ai_providers.credential_id is 'Static id of an APEX Web Credential (e.g. HTTP header Authorization = Bearer <key>); null when the endpoint needs no key';

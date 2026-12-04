@@ -215,6 +215,62 @@ function engine(steps, extra, seen) {
     const t = await eng.start('leave', {});
     assert.match(texts(t), /Please use the leave form/);
   });
+  const cardOpts = (over) => ({ agent: { tools: ['bal', 'reqs', 'book_leave'] }, opts: {
+    aiTools: Object.assign({
+      bal: { description: 'Balance', type: 'connector', target: 'bal', card: { title: 'Days left in {{year}}', layout: 'stats', from: 'remainingDays' } },
+      reqs: { description: 'Requests', type: 'connector', target: 'reqs', card: { title: 'Your requests', from: 'requests',
+        itemTitle: '{{leaveType}}, {{days}} days', itemSubtitle: 'From {{firstDay}}, {{reference}}', badge: 'status', badgeStyles: { BOOKED: 'good', X: 'evil' } } },
+      book_leave: { description: 'Book', type: 'connector', target: 'bal', write: true, card: {} } }, over),
+    connectors: { save: () => ({ ok: true }), bal: () => ({ year: 2026, remainingDays: { annual: 12, sick_leave: 0.5, note: null } }),
+      reqs: () => ({ requests: [{ reference: 'LV-7', leaveType: 'annual', firstDay: '2026-12-21', days: 3, status: 'BOOKED' },
+                                { reference: 'LV-4', leaveType: 'sick', firstDay: '2026-08-03', days: 1, status: 'PENDING_APPROVAL' }] }) } } });
+  await test('show_card fills a card from the tool result; the model gets the data too', async () => {
+    const seen = [];
+    const o = cardOpts();
+    const { eng } = engine([
+      { tool_calls: [call('show_card', { tool: 'bal' }), call('show_card', { tool: 'reqs' }), call('show_card', { tool: 'book_leave' })] },
+      { content: 'Anything **else**?' }
+    ], o, seen);
+    const t = await eng.start('leave', {});
+    assert.deepStrictEqual(t.messages[0], { type: 'card', text: 'Days left in 2026', layout: 'stats',
+      items: [{ label: 'Annual', display: '12' }, { label: 'Sick leave', display: '0.5' }] });
+    assert.deepStrictEqual(t.messages[1], { type: 'card', text: 'Your requests', layout: 'list', items: [
+      { label: 'Annual, 3 days', subtitle: 'From 21 Dec 2026, LV-7', badge: 'Booked', badgeStyle: 'good', display: 'From 21 Dec 2026, LV-7 (Booked)' },
+      { label: 'Sick, 1 days', subtitle: 'From 3 Aug 2026, LV-4', badge: 'Pending approval', display: 'From 3 Aug 2026, LV-4 (Pending approval)' }] });
+    assert.deepStrictEqual(t.messages[2], { type: 'text', text: 'Anything **else**?', md: true });
+    const tools = seen[1].messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content));
+    assert.strictEqual(tools[0].shown, true);
+    assert.strictEqual(tools[0].data.remainingDays.annual, 12);
+    assert.match(tools[2].error, /needs one of these tools: bal, reqs/);        // a write tool never runs through show_card
+    assert.match(seen[0].messages[0].content, /call show_card/);
+    const d = FC.describeTurn(t);                                              // Teams, PL/SQL and Windows clients
+    assert.match(d.messages[1].body, /- Annual, 3 days: From 21 Dec 2026, LV-7 \(Booked\)/);
+    assert.strictEqual(d.question, 'Anything **else**?');
+  });
+  await test('show_card: table and automatic layouts, long lists, nothing to show, no cards defined', async () => {
+    const many = Array.from({ length: 23 }, (_, i) => ({ id: i, ok_flag: true, first_name: 'N' + i, tags: ['x'] }));
+    const run = async (card, result) => {
+      const seen = [], o = cardOpts({ bal: { description: 'b', type: 'connector', target: 'bal', card } });
+      o.opts.connectors.bal = () => result;
+      const { eng } = engine([{ tool_calls: [call('show_card', { tool: 'bal' })] }, { content: 'ok' }], o, seen);
+      const t = await eng.start('leave', {});
+      return { card: t.messages.find((m) => m.type === 'card'), reply: lastTool(seen[1]) };
+    };
+    let r = await run({ layout: 'table', fields: ['first_name', { label: 'No.', value: '#{{id}}' }] }, { rows: many });
+    assert.deepStrictEqual(r.card.columns, ['First name', 'No.']);
+    assert.deepStrictEqual(r.card.items[1], { cells: ['N1', '#1'], label: 'N1', display: 'No.: #1' });
+    assert.deepStrictEqual([r.card.items.length, r.card.more, r.card.text], [20, 3, 'Bal']);
+    r = await run({}, { ok: true, employeeName: 'Ann', active: false, hired: '2020-01-05', x: { y: 1 } });
+    assert.deepStrictEqual(r.card.items, [{ label: 'Employee name', display: 'Ann' }, { label: 'Active', display: 'No' }, { label: 'Hired', display: '5 Jan 2020' }]);
+    for (const res of [{ rows: [] }, { ok: false, message: 'no' }, { found: false }]) {
+      r = await run({}, res);
+      assert.strictEqual(r.card, undefined); assert.strictEqual(r.reply.shown, false);
+    }
+    const seen = [];
+    const { eng } = engine([{ content: 'hi' }], {}, seen);
+    await eng.start('leave', {});
+    assert.ok(!seen[0].tools.some((d) => d.function.name === 'show_card'));
+  });
   await test('ask_user can ask for a file; a file output is filled only by the upload', async () => {
     const seen = [];
     const { eng } = engine([

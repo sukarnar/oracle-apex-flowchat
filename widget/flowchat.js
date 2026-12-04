@@ -182,12 +182,12 @@
   var CSS = [
     ':host{--fc-accent:var(--ut-palette-primary,#2563eb);--fc-accent-text:var(--ut-palette-primary-contrast,#fff);',
     '--fc-bg:#fff;--fc-surface:#f3f5f9;--fc-text:#18202c;--fc-muted:#64708a;--fc-border:#e2e6ee;',
-    '--fc-error:#b42318;--fc-error-bg:#fdecea;--fc-success:#067647;--fc-success-bg:#e7f6ee;',
+    '--fc-error:#b42318;--fc-error-bg:#fdecea;--fc-success:#067647;--fc-success-bg:#e7f6ee;--fc-warn:#8a4b08;--fc-warn-bg:#fdf1dc;',
     '--fc-radius:14px;--fc-height:560px;display:block;font:inherit;color:var(--fc-text)}',
     ':host([theme=dark]){--fc-bg:#161b24;--fc-surface:#222a37;--fc-text:#e8ecf3;--fc-muted:#97a1b6;--fc-border:#2e3747;',
-    '--fc-error:#ff8a80;--fc-error-bg:#3a1f1f;--fc-success:#6ee7a8;--fc-success-bg:#163126}',
+    '--fc-error:#ff8a80;--fc-error-bg:#3a1f1f;--fc-success:#6ee7a8;--fc-success-bg:#163126;--fc-warn:#f7c873;--fc-warn-bg:#3a2c14}',
     '@media (prefers-color-scheme:dark){:host(:not([theme=light]):not([theme=dark])){--fc-bg:#161b24;--fc-surface:#222a37;',
-    '--fc-text:#e8ecf3;--fc-muted:#97a1b6;--fc-border:#2e3747;--fc-error:#ff8a80;--fc-error-bg:#3a1f1f;--fc-success:#6ee7a8;--fc-success-bg:#163126}}',
+    '--fc-text:#e8ecf3;--fc-muted:#97a1b6;--fc-border:#2e3747;--fc-error:#ff8a80;--fc-error-bg:#3a1f1f;--fc-success:#6ee7a8;--fc-success-bg:#163126;--fc-warn:#f7c873;--fc-warn-bg:#3a2c14}}',
     '*{box-sizing:border-box}',
     '.fc{display:flex;flex-direction:column;height:var(--fc-height);background:var(--fc-bg);border:1px solid var(--fc-border);',
     'border-radius:var(--fc-radius);overflow:hidden;box-shadow:0 8px 30px rgba(20,30,50,.08)}',
@@ -209,6 +209,21 @@
     '.error .bubble{background:var(--fc-error-bg);color:var(--fc-error)}',
     '.success .bubble{background:var(--fc-success-bg);color:var(--fc-success);font-weight:500}',
     '.msg.has-card{width:92%;max-width:92%}',
+    '.bubble.md{white-space:normal}.md>*{margin:0 0 8px}.md>*:last-child{margin-bottom:0}.md ul,.md ol{padding-left:20px}.md li{margin:2px 0}',
+    '.md .mdh{font-weight:600}.md code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}',
+    '.tblwrap{overflow-x:auto}.tbl{border-collapse:collapse;width:100%;font-size:13px}',
+    '.tbl th,.tbl td{text-align:left;padding:6px 10px 6px 0;vertical-align:top;border-top:1px solid var(--fc-border);overflow-wrap:normal}',
+    '.tbl th{border-top:0;color:var(--fc-muted);font-weight:500;font-size:12.5px}',
+    '.dcard .card-title{color:var(--fc-text);font-size:14px;font-weight:600}',
+    '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}',
+    '.stat{background:var(--fc-surface);border-radius:10px;padding:8px 10px;min-width:0}',
+    '.stat small{display:block;color:var(--fc-muted);font-size:12.5px}.stat b{display:block;font-size:20px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}',
+    '.drow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--fc-border)}',
+    '.drow:first-of-type{border-top:0}.drow:last-child{padding-bottom:0}.drow>div{min-width:0;overflow-wrap:anywhere}',
+    '.drow small{display:block;color:var(--fc-muted);font-size:12.5px}',
+    '.dbadge{flex:none;font-size:12px;padding:2px 9px;border-radius:999px;background:var(--fc-surface);color:var(--fc-text)}',
+    '.dbadge.good{background:var(--fc-success-bg);color:var(--fc-success)}.dbadge.bad{background:var(--fc-error-bg);color:var(--fc-error)}',
+    '.dbadge.warning{background:var(--fc-warn-bg);color:var(--fc-warn)}.dmore{margin-top:8px;color:var(--fc-muted);font-size:12.5px}',
     '.card{width:100%;background:var(--fc-bg);border:1px solid var(--fc-border);border-radius:14px;padding:12px 14px;font-size:14px}',
     '.card-title{margin-bottom:8px;color:var(--fc-muted);font-size:13px}',
     '.row{display:grid;grid-template-columns:minmax(90px,40%) 1fr auto;gap:8px;align-items:baseline;padding:6px 0;border-top:1px dashed var(--fc-border)}',
@@ -338,6 +353,94 @@
     if (cls) e.className = cls;
     if (text !== undefined && text !== null) e.textContent = text;
     return e;
+  }
+
+  // ---- text a model wrote (message "md"): bold, italics, code, headings, lists and tables. Built as DOM
+  // nodes, never as HTML, so a reply can't inject markup. Links are shown as text, not made clickable.
+  var MD_INLINE = /\*\*(\S(?:[^\n]*?\S)?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=$|[\s.,;:!?)])/g;
+  function mdInline(el, text) {
+    var last = 0, m, re = new RegExp(MD_INLINE.source, 'g');
+    while ((m = re.exec(text))) {
+      var at = m.index + (m[5] ? m[5].length : 0);
+      if (at > last) el.append(text.slice(last, at));
+      if (m[1] !== undefined) mdInline(el.appendChild(h('strong')), m[1]);
+      else if (m[2] !== undefined) el.append(h('code', null, m[2]));
+      else if (m[3] !== undefined) el.append(m[3] === m[4] ? m[4] : m[3] + ' (' + m[4] + ')');
+      else el.append(h('em', null, m[6]));
+      last = re.lastIndex;
+    }
+    if (last < text.length) el.append(text.slice(last));
+    return el;
+  }
+  function mdCells(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); }); }
+  function table(head, rows, fill) {
+    var w = h('div', 'tblwrap'), t = h('table', 'tbl'), tr = h('tr');
+    head.forEach(function (c) { tr.append(fill(h('th'), c)); });
+    t.append(tr);
+    rows.forEach(function (r) {
+      var x = h('tr');
+      head.forEach(function (_, i) { x.append(fill(h('td'), r[i] === undefined ? '' : r[i])); });
+      t.append(x);
+    });
+    w.append(t);
+    return w;
+  }
+  function mdRender(box, text) {
+    var lines = String(text).split(/\r?\n/), i = 0, para = null, m;
+    while (i < lines.length) {
+      var ln = lines[i];
+      if (!ln.trim()) { para = null; i++; continue; }
+      if (/^\s*```/.test(ln) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)) { para = null; i++; continue; }
+      if (ln.indexOf('|') >= 0 && i + 1 < lines.length && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].indexOf('|') >= 0) {
+        var head = mdCells(ln), rows = [];
+        for (i += 2; i < lines.length && lines[i].indexOf('|') >= 0; i++) rows.push(mdCells(lines[i]));
+        box.append(table(head, rows, mdInline)); para = null; continue;
+      }
+      if ((m = /^\s*#{1,6}\s+(.*)$/.exec(ln))) { box.append(mdInline(h('div', 'mdh'), m[1].replace(/\s#+\s*$/, ''))); para = null; i++; continue; }
+      if ((m = /^\s*(?:[-*+]|(\d{1,3})[.)])\s+/.exec(ln))) {
+        var num = m[1] !== undefined, list = h(num ? 'ol' : 'ul'), re = num ? /^\s*\d{1,3}[.)]\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
+        if (num) list.start = Number(m[1]);
+        for (; i < lines.length && (m = re.exec(lines[i])); i++) list.append(mdInline(h('li'), m[1]));
+        box.append(list); para = null; continue;
+      }
+      if (para) para.append(h('br')); else { para = h('div'); box.append(para); }
+      mdInline(para, ln.trim()); i++;
+    }
+    return box;
+  }
+  // The same text in one line without the marks, for the minimized chat and screen reader announcements.
+  function mdPlain(text) {
+    return Array.prototype.map.call(mdRender(h('div'), text).children, function (e) {
+      return Array.prototype.map.call(e.querySelectorAll('li,tr').length ? e.querySelectorAll('li,tr') : [e], function (x) {
+        return x.tagName === 'TR' ? Array.prototype.map.call(x.children, function (c) { return c.textContent; }).join(' ') : x.textContent;
+      }).join(', ');
+    }).join(' ');
+  }
+  // A card from show_card: {text, layout: stats | facts | list | table, items, columns, more}.
+  function dataCard(msg) {
+    var card = h('div', 'card dcard'), items = msg.items || [], box;
+    if (msg.text) card.append(h('div', 'card-title', msg.text));
+    if (msg.layout === 'stats') {
+      box = h('div', 'stats');
+      items.forEach(function (it) { var st = h('div', 'stat'); st.append(h('small', null, it.label), h('b', null, it.display)); box.append(st); });
+    } else if (msg.layout === 'table') {
+      box = table(msg.columns || [], items.map(function (it) { return it.cells || []; }), function (el, t) { el.textContent = t; return el; });
+    } else if (msg.layout === 'list') {
+      box = h('div');
+      items.forEach(function (it) {
+        var r = h('div', 'drow'), l = h('div', null, it.label);
+        if (it.subtitle) l.append(h('small', null, it.subtitle));
+        r.append(l);
+        if (it.badge) r.append(h('span', 'dbadge' + (/^(good|warning|bad)$/.test(it.badgeStyle || '') ? ' ' + it.badgeStyle : ''), it.badge));
+        box.append(r);
+      });
+    } else {
+      box = h('dl'); box.style.margin = '0';
+      items.forEach(function (it) { var r = h('div', 'row ro'); r.append(h('dt', null, it.label), h('dd', null, it.display)); box.append(r); });
+    }
+    card.append(box);
+    if (msg.more) card.append(h('div', 'dmore', 'and ' + msg.more + ' more'));
+    return card;
   }
   function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function kb(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (Math.round(n / 104857.6) / 10) + ' MB'; }
@@ -481,7 +584,7 @@
     // Called for each bot message: the peek bar shows the latest one; unread count and announcement while not open.
     _noteBot(msg) {
       if (!this._floating || this._restoring) return;
-      var text = msg.text || '';
+      var text = msg.md ? mdPlain(msg.text || '') : msg.text || '';
       if (text) this._peekQ.textContent = text;
       if (this._state !== 'open' && text && !/^Something went wrong/.test(text)) {
         this._unread = (this._unread || 0) + 1;
@@ -790,6 +893,11 @@
         card.append(dl);
         m.classList.add('has-card');
         m.append(card);
+      } else if (msg.type === 'card') {
+        m.classList.add('has-card');
+        m.append(dataCard(msg));
+      } else if (msg.md) {
+        m.append(mdRender(h('div', 'bubble md'), msg.text));
       } else {
         m.append(h('div', 'bubble', msg.text));
       }
@@ -1100,7 +1208,7 @@
   FlowChatElement.DomAdapter = DomAdapter;
   FlowChatElement.ApexAdapter = ApexAdapter;
   FlowChatElement.NoneAdapter = NoneAdapter;
-  FlowChatElement.version = '1.5.0';   // 1.5.0: Edit on list items; 1.4.0: information notes; 1.2.0: floating mode (display="floating")
+  FlowChatElement.version = '1.6.0';   // 1.6.0: agent cards and formatted agent text; 1.5.0: Edit on list items; 1.4.0: information notes; 1.2.0: floating mode (display="floating")
   // Only one copy can define <flow-chat>. If an older one got there first (for example
   // #APP_FILES#flowchat.js next to the region plugin), say so instead of failing silently.
   var existing = customElements.get('flow-chat');

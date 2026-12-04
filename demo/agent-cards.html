@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowChat Agent Cards Demo</title>
+<style>
+  body { margin: 0; background: #eef1f6; color: #18202c; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  @media (prefers-color-scheme: dark) { body { background: #0d1117; color: #e8ecf3; } }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } p { margin: 0 0 16px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agent cards</h1>
+  <p>A scripted model (no real AI) answers with <code>show_card</code> and formatted text. The data is made up.</p>
+  <flow-chat id="chat" flow="cards" transport="local" manual-start heading="Leave assistant" style="--fc-height:calc(100vh - 130px)"></flow-chat>
+</main>
+<script src="../widget/flowchat-engine.js"></script>
+<script src="../widget/flowchat.js"></script>
+<script>
+  // Type anything: the script goes through every layout, then starts again.
+  var show = function (tool) { return { id: tool + Date.now(), type: 'function', function: { name: 'show_card', arguments: JSON.stringify({ tool: tool }) } }; };
+  var steps = [
+    { tool_calls: [show('get_leave_balance'), show('list_my_leave')] },
+    { content: 'Is there **anything else** you want to see?' },
+    { tool_calls: [show('my_profile'), show('public_holidays')] },
+    { content: '## Annual leave rules\n- Ask at least **14 days** ahead\n- At most *15 working days* in a row\n\n| Type | Needs a reason |\n|---|---|\n| Annual | No |\n| Unpaid | Yes |\n\nSee [the policy](https://example.com/policy). <b>HTML</b> stays text, and so does 2*3*4.' }
+  ], i = 0;
+  var tool = function (card) { return { description: 'demo', type: 'connector', card: card }; };
+  var engine = FlowChatEngine.createEngine({
+    appUser: 'JDOE',
+    flows: [{ flowId: 'cards', start: 'a', nodes: [
+      { id: 'a', type: 'agent', provider: 'demo', goal: 'Show leave information.', limits: { maxSteps: 100 }, onError: 'end',
+        tools: ['get_leave_balance', 'list_my_leave', 'my_profile', 'public_holidays'], outputs: [], next: 'end' },
+      { id: 'end', type: 'end', text: 'Done.' }] }],
+    aiProviders: { demo: function () { return steps[i++ % steps.length]; } },
+    aiTools: {
+      get_leave_balance: tool({ title: 'Days left in {{year}}', layout: 'stats', from: 'remainingDays' }),
+      list_my_leave: tool({ title: 'Your leave requests', layout: 'list', from: 'requests', itemTitle: '{{leaveType}}, {{days}} days',
+        itemSubtitle: 'From {{firstDay}}, {{reference}}', badge: 'status', badgeStyles: { BOOKED: 'good', SUBMITTED: 'warning', REJECTED: 'bad' } }),
+      my_profile: tool({ title: 'Your details', layout: 'facts' }),
+      public_holidays: tool({ title: 'Public holidays', layout: 'table', from: 'holidays' })
+    },
+    connectors: {
+      get_leave_balance: function () { return { year: 2026, remainingDays: { annual: 12, sick: 8, unpaid: 30 } }; },
+      list_my_leave: function () { return { requests: [
+        { reference: 'LV-00007', leaveType: 'annual', firstDay: '2026-12-21', days: 3, status: 'SUBMITTED' },
+        { reference: 'LV-00004', leaveType: 'annual', firstDay: '2026-08-03', days: 5, status: 'BOOKED' },
+        { reference: 'LV-00002', leaveType: 'unpaid', firstDay: '2026-05-11', days: 2, status: 'REJECTED' }] }; },
+      my_profile: function () { return { name: 'Jane Doe', department: 'Finance', manager: 'Ann Lee', start_date: '2021-03-01' }; },
+      public_holidays: function () { return { holidays: [
+        { date: '2026-12-25', holiday: 'Christmas Day', office_closed: true }, { date: '2027-01-01', holiday: 'New Year\'s Day', office_closed: true }] }; }
+    }
+  });
+  document.getElementById('chat').configure({ transport: new FlowChat.LocalTransport(engine) }).start();
+</script>
+</body>
+</html>

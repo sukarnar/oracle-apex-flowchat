@@ -88,7 +88,7 @@
       "id": "agent_status",
       "type": "agent",
       "provider": "corp_llm",
-      "goal": "Answer {{app_user}}'s questions about their leave. Use get_leave_balance and list_my_leave, keep answers short, and ask if there is anything else. When they are done, call finish. If they want to apply for leave, hand off to apply.",
+      "goal": "Answer {{app_user}}'s questions about their leave. Show their balance and requests as cards with show_card, keep answers short, and ask if there is anything else. When they are done, call finish. If they want to apply for leave, hand off to apply.",
       "tools": ["get_leave_balance", "list_my_leave"],
       "outputs": [],
       "exits": [

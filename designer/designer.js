@@ -3101,7 +3101,8 @@
       // a search tool (or any tool not in the registry) can feed pick_record: its mock returns {"rows": [...]}
       tools[id] = { description: reg.description || id, type: 'connector', target: 'tool:' + id,
                     write: reg.id ? !!reg.write : S.mocks['toolw:' + id] === '1',
-                    pick: reg.id ? reg.type === 'search' : true, title: reg.titleTemplate, subtitle: reg.subtitleTemplate };
+                    pick: reg.id ? reg.type === 'search' : true, title: reg.titleTemplate, subtitle: reg.subtitleTemplate,
+                    card: reg.id ? reg.card : {} };   // a tool not in the registry gets an automatic layout
     });
     agentNodes().forEach((n) => (n.skills || []).forEach((id) => {
       const reg = (aiCat().skills || []).find((x) => x.id === id) || {};
@@ -3193,7 +3194,7 @@
       box.append(h('div', { class: 'card mock' },
         h('div', { class: 'card-h' }, h('span', { class: 'mono grow', text: n.id }), h('span', { class: 'chip', text: 'agent script' })),
         h('p', { class: 'hint', text: 'Test replays these steps instead of calling ' + (n.provider || 'the model') +
-          ': {"tool": "ask_user" | "pick_record" | "set_field" | "finish" | "handoff" | "give_up" | "load_skill" | a tool id, "args": {...}} or {"reply": "text"}. In APEX the real model runs.' }),
+          ': {"tool": "ask_user" | "pick_record" | "show_card" | "set_field" | "finish" | "handoff" | "give_up" | "load_skill" | a tool id, "args": {...}} or {"reply": "text"}. In APEX the real model runs.' }),
         h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Reset to default', onclick: () => { delete S.mocks['agent:' + n.id]; save(); renderMocks(); } })),
         jsonArea(() => scriptFor(n), 'agent:' + n.id, 8, true)));
     });

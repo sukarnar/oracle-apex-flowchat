@@ -502,7 +502,7 @@ create or replace package body fc_designer as
     end loop;
     l_res.put('providers', l_arr);
     l_arr := json_array_t();
-    for t in (select tool_id, tool_type, target, description, is_write, title_template, subtitle_template,
+    for t in (select tool_id, tool_type, target, description, is_write, title_template, subtitle_template, card,
                      case when tool_type = 'REST' then upper(nvl(json_value(request, '$.method'), 'GET')) end rest_method
                 from fc_ai_tools where enabled = 'Y' order by tool_id) loop
       l_o := json_object_t();
@@ -514,6 +514,7 @@ create or replace package body fc_designer as
       if t.rest_method is not null then l_o.put('method', t.rest_method); end if;
       if t.title_template is not null then l_o.put('titleTemplate', t.title_template); end if;
       if t.subtitle_template is not null then l_o.put('subtitleTemplate', t.subtitle_template); end if;
+      if t.card is not null then l_o.put('card', json_element_t.parse(t.card)); end if;
       l_arr.append(l_o);
     end loop;
     l_res.put('tools', l_arr);

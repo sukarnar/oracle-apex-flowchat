@@ -6,7 +6,7 @@ create or replace package body fc_engine as
   c_ttl        constant interval day to second := interval '1' day;
   c_nls        constant varchar2(40) := 'NLS_NUMERIC_CHARACTERS=''.,''';
   c_ai_kinds   constant varchar2(100) := ',text,number,date,email,yesno,choice,file,';
-  c_ai_builtins constant varchar2(200) := '["ask_user","finish","handoff","give_up","load_skill","pick_record","set_field"]';
+  c_ai_builtins constant varchar2(200) := '["ask_user","finish","handoff","give_up","load_skill","pick_record","set_field","show_card"]';
   c_ai_max_result constant pls_integer := 8000;
 
   type t_ctx is record (
@@ -258,6 +258,17 @@ create or replace package body fc_engine as
     l.put('text', p_text);
     c.out_msgs.append(l);
   end add_msg;
+
+  -- Text a model wrote: the widget shows its bold, lists and tables ("md").
+  procedure add_md (c in out nocopy t_ctx, p_text in varchar2) is
+    l json_object_t := json_object_t();
+  begin
+    if p_text is null then return; end if;
+    l.put('type', 'text');
+    l.put('text', p_text);
+    l.put('md', true);
+    c.out_msgs.append(l);
+  end add_md;
 
   procedure touch (c in out nocopy t_ctx, p_slot in varchar2) is
   begin
@@ -2333,6 +2344,244 @@ create or replace package body fc_engine as
     return l_out;
   end ag_pick_tools;
 
+  function ag_title (p_tpl in varchar2, p_vals in json_object_t) return varchar2;   -- defined below
+
+  -- Read-only tools with a card layout (FC_AI_TOOLS.CARD): show_card can show their result.
+  function ag_card_tools (p_node in json_object_t) return json_array_t is
+    l_out   json_array_t := json_array_t();
+    l_tools json_array_t := arr(p_node, 'tools');
+    l_tid   varchar2(64);
+  begin
+    for i in 0 .. l_tools.get_size - 1 loop
+      l_tid := substr(el_str(l_tools.get(i)), 1, 64);
+      for t in (select tool_id from fc_ai_tools
+                 where tool_id = l_tid and enabled = 'Y' and card is not null and is_write = 'N'
+                   and (tool_type <> 'REST' or upper(nvl(json_value(request, '$.method'), 'GET')) = 'GET')) loop
+        l_out.append(t.tool_id);
+      end loop;
+    end loop;
+    return l_out;
+  end ag_card_tools;
+
+  ------------------------------------------------------------------------------
+  -- cards: a tool's result laid out for the user (buildCardMessage in flowchat-engine.js is the reference)
+  ------------------------------------------------------------------------------
+  function cap_first (p_text in varchar2) return varchar2 is
+  begin
+    return upper(substr(p_text, 1, 1)) || substr(p_text, 2);
+  end cap_first;
+
+  -- leave_type, leaveType and LEAVE_TYPE become "Leave type".
+  function humanize (p_key in varchar2) return varchar2 is
+  begin
+    return cap_first(trim(lower(regexp_replace(
+             regexp_replace(p_key, '([a-z0-9])([A-Z])', '\1 \2', 1, 0, 'c'), '_+', ' '))));
+  end humanize;
+
+  -- A plain value as a card shows it: dates as 21 Dec 2026, true and false as Yes and No.
+  function card_text (p_obj in json_object_t, p_key in varchar2) return varchar2 is
+    l_el json_element_t;
+    l_s  varchar2(32767);
+  begin
+    l_el := p_obj.get(p_key);
+    if l_el is null or l_el.is_null or l_el.is_object or l_el.is_array then return null; end if;
+    if l_el.is_true then return 'Yes'; end if;
+    if l_el.is_false then return 'No'; end if;
+    l_s := str(p_obj, p_key);
+    if regexp_like(l_s, '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2}(T00:00:00(\.0+)?Z?)?$') then
+      return to_char(to_number(substr(l_s, 9, 2))) || ' '
+             || substr('JanFebMarAprMayJunJulAugSepOctNovDec', to_number(substr(l_s, 6, 2)) * 3 - 2, 3) || ' ' || substr(l_s, 1, 4);
+    end if;
+    return l_s;
+  end card_text;
+
+  function card_vals (p_obj in json_object_t) return json_object_t is
+    l      json_object_t := json_object_t();
+    l_keys json_key_list := p_obj.get_keys;
+  begin
+    if l_keys is not null then
+      for i in 1 .. l_keys.count loop l.put(l_keys(i), card_text(p_obj, l_keys(i))); end loop;
+    end if;
+    return l;
+  end card_vals;
+
+  -- [{label, value: template}] from the card's fields ("key" or {label, value}), else every plain value of the row.
+  function card_fields (p_spec in json_object_t, p_row in json_object_t) return json_array_t is
+    l_out  json_array_t := json_array_t();
+    l_f    json_array_t := arr(p_spec, 'fields');
+    l_keys json_key_list;
+    l_o    json_object_t;
+
+    procedure add_key (p_key in varchar2) is
+      l_x json_object_t := json_object_t();
+    begin
+      l_x.put('label', humanize(p_key));
+      l_x.put('value', '{{' || p_key || '}}');
+      l_out.append(l_x);
+    end add_key;
+  begin
+    if l_f.get_size > 0 then
+      for i in 0 .. l_f.get_size - 1 loop
+        if l_f.get(i).is_object then
+          l_o := treat(l_f.get(i) as json_object_t);
+          l_out.append(l_o);
+        else
+          add_key(el_str(l_f.get(i)));
+        end if;
+      end loop;
+      return l_out;
+    end if;
+    l_keys := p_row.get_keys;
+    if l_keys is not null then
+      for i in 1 .. l_keys.count loop
+        if not p_row.get(l_keys(i)).is_object and not p_row.get(l_keys(i)).is_array
+           and l_keys(i) not in ('ok', 'found', 'message', 'error') then
+          add_key(l_keys(i));
+        end if;
+      end loop;
+    end if;
+    return l_out;
+  end card_fields;
+
+  -- The card message for a tool's result, or null when there's nothing to show.
+  function ag_card (p_t in fc_ai_tools%rowtype, p_result in json_object_t) return json_object_t is
+    c_max    constant pls_integer := 20;
+    c_cols   constant pls_integer := 6;
+    l_spec   json_object_t;
+    l_src    json_element_t;
+    l_all    json_array_t;
+    l_list   json_array_t  := json_array_t();
+    l_msg    json_object_t := json_object_t();
+    l_items  json_array_t  := json_array_t();
+    l_flds   json_array_t;
+    l_colnm  json_array_t  := json_array_t();
+    l_cells  json_array_t;
+    l_f      json_object_t;
+    l_v      json_object_t;
+    l_it     json_object_t;
+    l_from   varchar2(1000);
+    l_key    varchar2(200);
+    l_layout varchar2(30);
+    l_isarr  boolean;
+    l_s      varchar2(32767);
+    l_label  varchar2(32767);
+    l_sub    varchar2(32767);
+    l_raw    varchar2(4000);
+    l_badge  varchar2(4000);
+    l_n      pls_integer;
+  begin
+    if p_t.card is null or p_result is null then return null; end if;
+    l_spec := json_object_t.parse(p_t.card);
+    l_src  := p_result;
+    l_from := str(l_spec, 'from');
+    if l_from is not null then
+      l_n := 1;
+      loop
+        l_key := regexp_substr(l_from, '[^.]+', 1, l_n);
+        exit when l_key is null;
+        if l_src is null or not l_src.is_object then return null; end if;
+        l_src := treat(l_src as json_object_t).get(l_key);
+        l_n   := l_n + 1;
+      end loop;
+    elsif p_result.has('rows') and p_result.get('rows').is_array then
+      l_src := p_result.get('rows');
+    elsif p_result.has('options') and p_result.get('options').is_array then
+      l_src := p_result.get('options');
+    end if;
+    if l_src is null then return null; end if;
+
+    l_isarr := l_src.is_array;
+    if l_isarr then
+      l_all := treat(l_src as json_array_t);
+      for i in 0 .. l_all.get_size - 1 loop
+        if l_all.get(i).is_object then l_list.append(l_all.get(i)); end if;
+      end loop;
+    elsif l_src.is_object then
+      l_list.append(l_src);
+    end if;
+    if l_list.get_size = 0 then return null; end if;
+
+    l_layout := str(l_spec, 'layout');
+    if l_layout is null or l_layout not in ('stats', 'facts', 'list', 'table') then
+      l_layout := case when l_isarr then 'list' else 'facts' end;
+    end if;
+    l_msg.put('type', 'card');
+    if str(l_spec, 'title') is not null then
+      l_msg.put('text', interpolate(str(l_spec, 'title'), card_vals(p_result)));
+    else
+      l_msg.put('text', humanize(p_t.tool_id));
+    end if;
+    l_msg.put('layout', l_layout);
+
+    l_it := treat(l_list.get(0) as json_object_t);
+    if l_layout in ('stats', 'facts') then
+      l_v    := card_vals(l_it);
+      l_flds := card_fields(l_spec, l_it);
+      for i in 0 .. least(l_flds.get_size, c_max) - 1 loop
+        l_f := treat(l_flds.get(i) as json_object_t);
+        l_s := interpolate(str(l_f, 'value'), l_v);
+        if trim(l_s) is not null then
+          l_it := json_object_t();
+          l_it.put('label', nvl(str(l_f, 'label'), ' '));
+          l_it.put('display', l_s);
+          l_items.append(l_it);
+        end if;
+      end loop;
+      if l_items.get_size = 0 then return null; end if;
+      l_msg.put('items', l_items);
+      return l_msg;
+    end if;
+
+    if l_layout = 'table' then
+      l_flds := card_fields(l_spec, l_it);
+      if l_flds.get_size = 0 then return null; end if;
+      for i in 0 .. least(l_flds.get_size, c_cols) - 1 loop
+        l_colnm.append(nvl(str(treat(l_flds.get(i) as json_object_t), 'label'), ' '));
+      end loop;
+      l_msg.put('columns', l_colnm);
+    end if;
+
+    for i in 0 .. least(l_list.get_size, c_max) - 1 loop
+      l_v  := card_vals(treat(l_list.get(i) as json_object_t));
+      l_it := json_object_t();
+      l_s  := null;
+      if l_layout = 'table' then
+        l_cells := json_array_t();
+        for j in 0 .. l_colnm.get_size - 1 loop
+          l_raw := substr(interpolate(str(treat(l_flds.get(j) as json_object_t), 'value'), l_v), 1, 1000);
+          l_cells.append(nvl(l_raw, ' '));
+          if j = 0 then
+            l_label := l_raw;
+          else
+            l_s := l_s || case when j > 1 then ', ' end || l_colnm.get_string(j) || ': ' || l_raw;
+          end if;
+        end loop;
+        l_it.put('cells', l_cells);
+        l_it.put('label', nvl(l_label, to_char(i + 1)));
+      else
+        l_label := cap_first(interpolate(nvl(str(l_spec, 'itemTitle'), p_t.title_template), l_v));
+        l_it.put('label', coalesce(l_label, ag_title(null, l_v), to_char(i + 1)));
+        l_sub   := interpolate(nvl(str(l_spec, 'itemSubtitle'), p_t.subtitle_template), l_v);
+        l_raw   := substr(str(l_v, str(l_spec, 'badge')), 1, 1000);
+        l_badge := case when regexp_like(l_raw, '^[A-Z_]{4,}$', 'c') then humanize(l_raw) else l_raw end;
+        if l_sub is not null then l_it.put('subtitle', l_sub); end if;
+        if l_badge is not null then
+          l_it.put('badge', l_badge);
+          if str(obj(l_spec, 'badgeStyles'), l_raw) in ('good', 'warning', 'bad') then
+            l_it.put('badgeStyle', str(obj(l_spec, 'badgeStyles'), l_raw));
+          end if;
+        end if;
+        l_s := case when l_sub is not null and l_badge is not null then l_sub || ' (' || l_badge || ')'
+                    else nvl(l_sub, l_badge) end;
+      end if;
+      l_it.put('display', nvl(l_s, ' '));   -- for clients that show label: display
+      l_items.append(l_it);
+    end loop;
+    l_msg.put('items', l_items);
+    if l_list.get_size > c_max then l_msg.put('more', l_list.get_size - c_max); end if;
+    return l_msg;
+  end ag_card;
+
   -- A file output is filled only by the user's upload, never by the model.
   function ag_is_file (p_out in json_object_t) return boolean is
   begin
@@ -2510,6 +2759,7 @@ create or replace package body fc_engine as
     l_tid   varchar2(64);
     l_venum json_array_t  := json_array_t();
     l_picks json_array_t  := ag_pick_tools(p_node);
+    l_cards json_array_t  := ag_card_tools(p_node);
   begin
     for i in 0 .. l_outs.get_size - 1 loop
       if l_outs.get(i).is_object then
@@ -2570,6 +2820,14 @@ create or replace package body fc_engine as
       l_defs.append(ag_fn('pick_record', 'Search with one of these tools and let the user pick one of the records found '
         || '(shown as cards). Returns the picked record, or null when the user picks none. Tools: '
         || replace(replace(replace(l_picks.to_string, '"'), '['), ']'), l_p));
+    end if;
+
+    if l_cards.get_size > 0 then
+      l_p := json_object_t.parse('{"type":"object","properties":{"tool":{"type":"string","enum":' || l_cards.to_string
+        || '},"args":{"type":"object","description":"The arguments, as for the tool itself"}},"required":["tool"]}');
+      l_defs.append(ag_fn('show_card', 'Run one of these tools and show its result to the user as a card. Also returns the result to you. '
+        || 'Use it whenever the user asks to see this information. Tools: '
+        || replace(replace(replace(l_cards.to_string, '"'), '['), ']'), l_p));
     end if;
 
     if l_venum.get_size > 0 then
@@ -2651,6 +2909,12 @@ create or replace package body fc_engine as
     end if;
     if ag_pick_tools(p_node).get_size > 0 then
       l_txt := l_txt || 'To let the user choose one record, use pick_record instead of listing records in a question.' || nl;
+    end if;
+    if ag_card_tools(p_node).get_size > 0 then
+      l_txt := l_txt || 'To show the user information from '
+            || replace(replace(replace(replace(ag_card_tools(p_node).to_string, '"'), '['), ']'), ',', ' or ')
+            || ', call show_card instead of writing the values yourself. '
+            || 'The user sees the card, so do not repeat its values in your reply.' || nl;
     end if;
     if l_outs.get_size > 0 then
       l_line := 'Output fields: ';
@@ -3042,8 +3306,9 @@ create or replace package body fc_engine as
         l_spec.put('kind', l_kind);
       end if;
       p_a.put('questions', nvl(to_num(str(p_a, 'questions')), 0) + 1);
-      add_msg(c, 'text', l_q);
+      add_md(c, l_q);
       l_w := json_object_t();
+      l_w.put('md', true);
       l_w.put('type', 'ask');
       l_w.put('prompt', l_q);
       l_w.put('spec', l_spec);
@@ -3094,8 +3359,9 @@ create or replace package body fc_engine as
       end if;
       p_a.put('questions', nvl(to_num(str(p_a, 'questions')), 0) + 1);
       l_q := ag_unpii_text(p_a, nvl(str(l_args, 'question'), 'Which one?'));
-      add_msg(c, 'text', l_q);
+      add_md(c, l_q);
       l_w := json_object_t();
+      l_w.put('md', true);
       l_w.put('type', 'pick');
       l_w.put('prompt', l_q);
       l_w.put('noneLabel', 'None of these');
@@ -3103,6 +3369,35 @@ create or replace package body fc_engine as
       p_a.put('waiting', l_w);
       p_status := 'wait';
       return null;
+
+    elsif l_name = 'show_card' then
+      l_tid := substr(str(l_args, 'tool'), 1, 64);
+      if l_tid is null or not ag_has(ag_card_tools(p_node), l_tid) then
+        return ag_err('show_card needs one of these tools: ' || replace(replace(replace(ag_card_tools(p_node).to_string, '"'), '['), ']'));
+      end if;
+      select * into l_t from fc_ai_tools where tool_id = l_tid;
+      l_sa := obj(l_args, 'args');
+      if l_sa is null then l_sa := json_object_t(); end if;
+      l_r := ag_run_tool(c, p_node, l_t, ag_unpii(p_a, l_sa));
+      if str(l_r, 'error') is not null then return ag_repii(c, p_node, p_a, l_r); end if;
+      l_e := null;
+      if nvl(str(l_r, 'ok'), 'true') <> 'false' then
+        begin
+          l_e := ag_card(l_t, l_r);
+        exception when others then   -- a card layout that doesn't fit must not stop the conversation
+          dbg_kv(c, 'agentCardFailed', l_id, 'tool', l_tid, 'reason', substr(sqlerrm, 1, 1000));
+        end;
+      end if;
+      l_f := json_object_t();
+      if l_e is not null then
+        c.out_msgs.append(l_e);
+        l_f.put('shown', true);
+      else
+        l_f.put('shown', false);
+        l_f.put('message', 'There was nothing to show. Tell the user.');
+      end if;
+      if l_r is null then l_f.put_null('data'); else l_f.put('data', l_r); end if;
+      return ag_repii(c, p_node, p_a, l_f);
 
     elsif l_name = 'set_field' then
       l_o := ag_out(p_node, str(l_args, 'field'));
@@ -3163,7 +3458,7 @@ create or replace package body fc_engine as
           touch(c, l_keys(i));
         end loop;
       end if;
-      add_msg(c, 'text', ag_unpii_text(p_a, str(l_args, 'message')));
+      add_md(c, ag_unpii_text(p_a, str(l_args, 'message')));
       dbg_kv(c, 'agentDone', l_id, 'steps', str(p_a, 'steps'));
       p_next := ag_done(c, p_node, p_a, str(p_node, 'next'));
       p_status := 'next';
@@ -3306,12 +3601,13 @@ create or replace package body fc_engine as
       end if;
       l_text := str(l_m, 'text');
       if arr(l_m, 'calls').get_size > 0 then
-        add_msg(c, 'text', ag_unpii_text(l_a, l_text));
+        add_md(c, ag_unpii_text(l_a, l_text));
         l_a.put('pending', arr(l_m, 'calls'));
       elsif l_text is not null then
-        add_msg(c, 'text', ag_unpii_text(l_a, l_text));
+        add_md(c, ag_unpii_text(l_a, l_text));
         l_w := json_object_t();
         l_w.put('type', 'reply');
+        l_w.put('md', true);
         l_w.put('prompt', substr(l_text, 1, 4000));
         l_w.put('spec', json_object_t('{"kind":"text"}'));
         l_w.put('label', 'Answer');
@@ -5830,7 +6126,11 @@ create or replace package body fc_engine as
       when 'menu' then
         if str(l_node, 'prompt') is not null then add_msg(c, 'text', interpolate(str(l_node, 'prompt'), l_v)); end if;
       when 'agent' then
-        add_msg(c, 'text', str(obj(ag_get(c, l_cur), 'waiting'), 'prompt'));
+        if get_bool(obj(ag_get(c, l_cur), 'waiting'), 'md') then
+          add_md(c, str(obj(ag_get(c, l_cur), 'waiting'), 'prompt'));
+        else
+          add_msg(c, 'text', str(obj(ag_get(c, l_cur), 'waiting'), 'prompt'));
+        end if;
       when 'summary' then
         add_summary(c, l_node);
       when 'verify' then

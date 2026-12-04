@@ -22,6 +22,7 @@ db/         install.sql              first-time install: runs 01..07, 09..12 in 
             upgrade_phase_e.sql      upgrades with Phase E: versions, resume, debug, PII masking, Repeat, Bulk update, files
             upgrade_phase_f.sql      upgrades with Phase F: Agent node (FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS)
             upgrade_phase_g.sql      upgrades with the REST call node (FC_REST_ENDPOINTS)
+            upgrade_phase_h.sql      upgrades with agent cards (FC_AI_TOOLS.CARD, show_card)
             reinstall_packages.sql   re-creates FC_DATA, FC_ENGINE, FC_DESIGNER only (upgrades, compile fixes)
             01_tables.sql            FC_FLOWS, FC_FLOW_VERSIONS, FC_CONNECTORS, FC_SESSIONS, FC_EVENTS, FC_FILES
             02_data_sources.sql      FC_DATA_SOURCES (+ fields) registry tables
@@ -77,7 +78,7 @@ tests/      engine.test.js           node tests/engine.test.js
             rest.test.js             node tests/rest.test.js (REST call node: URL building, body template, mapping, routing, refusals, replay)
             workflow.test.js         node tests/workflow.test.js (Workflow node: parameters, date masks, id, errors, replay)
             trip.test.js             node tests/trip.test.js (trip_booking sample flow, end to end)
-            agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, files, PII placeholders, set_field, REST tools)
+            agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
             apex-designer-db-test.html  designer in database mode against a fake FC_DESIGNER back end
             apex-plugin-test.html    the designer as the region plugin renders it (plugin AJAX callback, fake back end)
@@ -100,7 +101,8 @@ python -m http.server 8765
 Then open <http://localhost:8765/demo/> (create), <http://localhost:8765/demo/update.html> (search and update)
 or <http://localhost:8765/demo/verify.html> (search and update on a public page, with a one-time code),
 or <http://localhost:8765/demo/expenses.html> (line items, a file upload and the masked debug log),
-or <http://localhost:8765/demo/floating.html> (the assistant as a floating chat button).
+or <http://localhost:8765/demo/floating.html> (the assistant as a floating chat button),
+or <http://localhost:8765/demo/agent-cards.html> (agent cards and formatted text, with a scripted model).
 The flows are fetched over HTTP, so opening the files directly won't work.
 
 ## 1b. Design flows visually
@@ -972,6 +974,10 @@ runs inside FC_ENGINE, so APEX session security, row filters, `app_user` and log
   pick cards, with **None of these** at the end. The row values stay on the server; the model gets
   the row the user picked (or `null`). Card text comes from the tool's `TITLE_TEMPLATE` and
   `SUBTITLE_TEMPLATE` (e.g. `{{last_name}}, {{first_name}}`), else its first three values.
+- **Showing data:** `show_card` runs a read-only tool that has a card layout (see **Cards** below) and
+  shows the result as a card. FlowChat fills the card from the tool's data, so the model never retypes it.
+- **Formatting:** bold, italics, lists, headings and tables in the model's text are displayed. HTML in a
+  reply stays text, and links are shown as text, not made clickable.
 - **`set_field`:** fills one output straight away (checked like an answer), so the APEX page item
   updates while the conversation goes on. `finish` still ends the task.
 - **`finish`:** each output is checked like an answer (type, options, min/max). A bad value goes back
@@ -1023,6 +1029,39 @@ runs inside FC_ENGINE, so APEX session security, row filters, `app_user` and log
 **Which model:** start with GPT OSS 120B or Llama 3.3 70B in `native` mode. Gemma 4 26B/31B work
 well for small toolsets (5–8 tools); if their tool calls misbehave on your server, register them with
 `TOOL_MODE = 'json'`.
+
+### Cards
+
+Give a read-only tool a layout in `FC_AI_TOOLS.CARD` (JSON), and agents that list the tool can show its
+result as a card. No flow change is needed:
+
+```sql
+update fc_ai_tools
+   set card = '{"title":"Days left in {{year}}","layout":"stats","from":"remainingDays"}'
+ where tool_id = 'get_leave_balance';
+update fc_ai_tools
+   set card = '{"title":"Your leave requests","layout":"list","from":"requests",
+                "itemTitle":"{{leaveType}}, {{days}} days","itemSubtitle":"From {{firstDay}}, {{reference}}",
+                "badge":"status","badgeStyles":{"BOOKED":"good","SUBMITTED":"warning","REJECTED":"bad"}}'
+ where tool_id = 'list_my_leave';
+commit;
+```
+
+| Property | Meaning |
+|---|---|
+| `layout` | `stats` (big numbers), `facts` (label and value), `list` or `table`. Default: `list` for rows, else `facts` |
+| `title` | Text over the result's own values. Default: the tool id |
+| `from` | Where the data is in the result, e.g. `requests` or `data.items`. Default: `rows` (SEARCH), `options` (LOV), else the whole result |
+| `fields` | `stats`, `facts` and `table`: what to show, `"name"` or `{"label": "Days", "value": "{{days}} days"}`. Default: every plain value |
+| `itemTitle`, `itemSubtitle` | `list`: text over each row's values. Default: `TITLE_TEMPLATE` and `SUBTITLE_TEMPLATE` |
+| `badge`, `badgeStyles` | `list`: the field shown as a label on the right, and its color by value (`good`, `warning`, `bad`) |
+
+- `{}` is enough for an automatic layout. Dates show as 21 Dec 2026, and `firstDay` or `first_day` as "First day".
+- At most 20 rows and 6 columns are shown ("and 3 more").
+- Tools that change data never run through `show_card`.
+- In Teams, the Windows client and `FC_CLIENT`, a card appears as a title with labels and values.
+- The model chooses when to show a card. If it keeps writing the data itself, say so in the node's goal:
+  "Show the balance with show_card."
 
 ### Tools and skills
 
@@ -1137,6 +1176,9 @@ Samples in the designer). It uses a provider registered as `corp_llm`.
 - **REST call node and REST tools:** on an existing install run `@upgrade_phase_g.sql` (after
   `upgrade_phase_f.sql`). It creates `FC_REST_ENDPOINTS`, adds `FC_AI_TOOLS.REQUEST` and the `REST`
   tool type, and recompiles the packages. `install.sql` includes it.
+- **Cards:** on an existing install run `@upgrade_phase_h.sql`. It adds `FC_AI_TOOLS.CARD` and recompiles the
+  packages. **FC_ENGINE doesn't compile without that column**, so run it (or `15_ai_tables.sql`) before
+  `04_fc_engine.pkb`. `install.sql` includes it.
 
 ## Run a flow from PL/SQL (batch mode)
 
@@ -1731,13 +1773,15 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 
 ## Status and known limits
 
-- The JavaScript engine and widget are tested: 195 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
+- The JavaScript engine and widget are tested: 197 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
   `tests/update.test.js`, `tests/verify.test.js`, `tests/lov.test.js`, `tests/mine.test.js`,
   `tests/appuser.test.js`, `tests/phase-e.test.js`, `tests/set.test.js`, `tests/menu.test.js`,
   `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`), plus manual end-to-end runs of the demos.
 - **The REST call node's and REST tools' PL/SQL (`run_rest`, `rest_call`, `rest_tool` and the other `rest_*` helpers in `FC_ENGINE`,
   `17_rest_endpoints.sql`, `list_rest` in `FC_DESIGNER`) has not been compiled or called a real API
   yet.** It mirrors the tested JavaScript engine.
+- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `FC_AI_TOOLS.CARD`) have not been compiled
+  yet.** They mirror `buildCardMessage` in `widget/flowchat-engine.js` (`tests/agent.test.js`).
 - **`fc_automate.list_flows`, the per-person flows (`FC_AUTOMATE_USERS.FLOWS`, `map_user`'s `p_flows`), the
   `DOMAIN\user` handling in LOCAL mode and the `flows` ORDS template have not been compiled yet.** They
   mirror `tools/flowchat-cards.js` (`tests/cards.test.js`); the Windows client is tested against the

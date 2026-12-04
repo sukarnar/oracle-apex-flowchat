@@ -2,7 +2,7 @@
 --   1. Apply for leave       : the agent gathers the request; the flow's Summary and Submit save it
 --   2. Let the assistant book: the agent writes itself with the book_leave tool (the user confirms first)
 --   3. My leave and requests : the agent answers questions with read-only tools
--- Needs upgrade_phase_f.sql (FC_AI_* tables) and an AI provider registered as CORP_LLM:
+-- Needs upgrade_phase_h.sql (or a new install: FC_AI_* tables with FC_AI_TOOLS.CARD) and an AI provider registered as CORP_LLM:
 --   insert into fc_ai_providers (provider_id, base_url, model, credential_id, tool_mode)
 --   values ('corp_llm', 'https://<host>/v1', '<model>', '<web credential static id or null>', 'native');
 -- Run as the parsing schema:  sql user/pass@db @16_seed_agent_demo.sql      Safe to re-run.
@@ -251,6 +251,10 @@ values ('book_leave', 'CONNECTOR', 'leave_book',
         '{"type":"object","properties":{"leave_type":{"type":"string","enum":["annual","sick","unpaid"]},"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},"days":{"type":"number","description":"Working days, in half days"},"reason":{"type":"string"}},"required":["leave_type","start_date","days"]}',
         'Y', 'Y', 'Book {{days}} days of {{leave_type}} leave starting {{start_date}}?');
 
+-- Cards: show_card fills them from the tool's result
+update fc_ai_tools set card = '{"title":"Days left in {{year}}","layout":"stats","from":"remainingDays"}' where tool_id = 'get_leave_balance';
+update fc_ai_tools set card = '{"title":"Your leave requests","layout":"list","from":"requests","itemTitle":"{{leaveType}}, {{days}} days","itemSubtitle":"From {{firstDay}}, {{reference}}","badge":"status","badgeStyles":{"BOOKED":"good","APPROVED":"good","SUBMITTED":"warning","REJECTED":"bad"}}' where tool_id = 'list_my_leave';
+
 delete from fc_ai_skills where skill_id = 'leave_policy';
 insert into fc_ai_skills (skill_id, name, description, content)
 values ('leave_policy', 'Leave policy', 'Rules for annual, sick and unpaid leave: notice, limits, half days',
@@ -360,7 +364,7 @@ begin
       "id": "agent_status",
       "type": "agent",
       "provider": "corp_llm",
-      "goal": "Answer {{app_user}}'s questions about their leave. Use get_leave_balance and list_my_leave, keep answers short, and ask if there is anything else. When they are done, call finish. If they want to apply for leave, hand off to apply.",
+      "goal": "Answer {{app_user}}'s questions about their leave. Show their balance and requests as cards with show_card, keep answers short, and ask if there is anything else. When they are done, call finish. If they want to apply for leave, hand off to apply.",
       "tools": ["get_leave_balance", "list_my_leave"],
       "outputs": [],
       "exits": [

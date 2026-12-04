@@ -60,6 +60,9 @@
  * OpenAI-style API). options.aiTools = { id: {description, parameters (JSON schema), type: 'connector' |
  * 'lov' | 'search' | 'rest', target, write, confirm, confirmText, request} } (a rest tool's target is a REST endpoint and
  * request its {method, path, query, headers, body, map} template over the model's arguments), options.aiSkills = { id: {name, description, content} }.
+ * A read-only tool with a card ({title, layout: 'stats' | 'facts' | 'list' | 'table', from, fields, itemTitle,
+ * itemSubtitle, badge, badgeStyles}) can be shown with show_card: the engine runs the tool and fills the card from
+ * its result (message type "card"), so the model never retypes the data. Text the model wrote has md: true.
  * The agent talks to the user only through questions this engine renders and checks (ask_user), and
  * ends with finish (outputs -> slots -> next), handoff (an exit) or give_up (onError).
  *
@@ -157,6 +160,85 @@
     return String(text == null ? '' : text).replace(/\{\{\s*([\w.]+)\s*\}\}/g, function (_, k) {
       return textOf(values[k]);
     });
+  }
+
+  // ---- cards: a tool's result laid out for the user (FC_ENGINE's ag_card mirrors this) ----
+  var CARD_LAYOUTS = ['stats', 'facts', 'list', 'table'], CARD_MAX = 20, CARD_COLS = 6;
+  var CARD_STYLES = ['good', 'warning', 'bad'];
+  var CARD_SKIP = ['ok', 'found', 'message', 'error'];   // a connector's own answer, not data
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function plainObject(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+  function cardText(v) {
+    if (v === null || v === undefined || typeof v === 'object') return '';
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    var m = /^(\d{4})-(0[1-9]|1[0-2])-(\d{2})(T00:00:00(\.0+)?Z?)?$/.exec(String(v));
+    return m ? Number(m[3]) + ' ' + MONTHS[Number(m[2]) - 1] + ' ' + m[1] : String(v);
+  }
+  function cardValues(o) {
+    var r = {};
+    if (plainObject(o)) Object.keys(o).forEach(function (k) { r[k] = cardText(o[k]); });
+    return r;
+  }
+  function capFirst(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+  function humanize(k) {   // leave_type, leaveType and LEAVE_TYPE -> "Leave type"
+    return capFirst(String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').toLowerCase().trim());
+  }
+  // [{label, value: template}] from the card's fields ("key" or {label, value}), else every plain value of the row.
+  function cardFields(spec, row) {
+    var f = Array.isArray(spec.fields) && spec.fields.length ? spec.fields
+      : Object.keys(row).filter(function (k) { return (row[k] === null || typeof row[k] !== 'object') && CARD_SKIP.indexOf(k) < 0; });
+    return f.map(function (x) {
+      return plainObject(x) ? { label: String(x.label || ''), value: String(x.value || '') } : { label: humanize(x), value: '{{' + x + '}}' };
+    });
+  }
+  // The card message for a tool's result, or null when there's nothing to show.
+  function buildCardMessage(tool, id, result) {
+    var spec = tool.card, src = result;
+    if (!plainObject(spec) || !plainObject(result)) return null;
+    if (isFilled(spec.from)) String(spec.from).split('.').forEach(function (k) { src = plainObject(src) ? src[k] : undefined; });
+    else if (Array.isArray(result.rows)) src = result.rows;
+    else if (Array.isArray(result.options)) src = result.options;
+    if (!src || typeof src !== 'object') return null;
+    var rows = (Array.isArray(src) ? src : [src]).filter(plainObject);
+    if (!rows.length) return null;
+    var layout = CARD_LAYOUTS.indexOf(spec.layout) >= 0 ? spec.layout : Array.isArray(src) ? 'list' : 'facts';
+    var msg = { type: 'card', text: spec.title ? interpolate(spec.title, cardValues(result)) : humanize(id), layout: layout, items: [] };
+    if (layout === 'stats' || layout === 'facts') {
+      var v0 = cardValues(rows[0]);
+      cardFields(spec, rows[0]).slice(0, CARD_MAX).forEach(function (f) {
+        var d = interpolate(f.value, v0);
+        if (d.trim()) msg.items.push({ label: f.label, display: d });
+      });
+      return msg.items.length ? msg : null;
+    }
+    if (layout === 'table') {
+      var cols = cardFields(spec, rows[0]).slice(0, CARD_COLS);
+      if (!cols.length) return null;
+      msg.columns = cols.map(function (c) { return c.label; });
+    }
+    rows.slice(0, CARD_MAX).forEach(function (r, i) {
+      var v = cardValues(r), it = {};
+      if (layout === 'table') {
+        it.cells = cols.map(function (c) { return interpolate(c.value, v); });
+        it.label = it.cells[0] || String(i + 1);
+        it.display = it.cells.slice(1).map(function (x, j) { return msg.columns[j + 1] + ': ' + x; }).join(', ');
+      } else {
+        it.label = capFirst(interpolate(spec.itemTitle || tool.title || '', v)) ||
+          Object.keys(v).map(function (k) { return v[k]; }).filter(Boolean).slice(0, 3).join(' \u00b7 ') || String(i + 1);
+        var sub = interpolate(spec.itemSubtitle || tool.subtitle || '', v), raw = spec.badge ? v[spec.badge] || '' : '';
+        var badge = /^[A-Z_]{4,}$/.test(raw) ? humanize(raw) : raw;
+        if (sub) it.subtitle = sub;
+        if (badge) {
+          it.badge = badge;
+          var st = plainObject(spec.badgeStyles) ? spec.badgeStyles[raw] : null;
+          if (CARD_STYLES.indexOf(st) >= 0) it.badgeStyle = st;
+        }
+        it.display = sub && badge ? sub + ' (' + badge + ')' : sub || badge;   // for clients that show label: display
+      }
+      msg.items.push(it);
+    });
+    if (rows.length > CARD_MAX) msg.more = rows.length - CARD_MAX;
+    return msg;
   }
 
   function fileSize(n) {
@@ -637,6 +719,8 @@
     }
 
     function say(ctx, type, text) { if (text) ctx.out.push({ type: type, text: text }); }
+    // Text a model wrote: the widget shows its bold, lists and tables.
+    function sayMd(ctx, text) { if (text) ctx.out.push({ type: 'text', text: text, md: true }); }
     function touch(ctx, slot) { if (ctx.updates.indexOf(slot) < 0) ctx.updates.push(slot); }
 
     // Slots plus "alias.field" for every loaded record: what placeholders and conditions see.
@@ -1008,7 +1092,7 @@
     var aiSkills = Object.assign({}, options.aiSkills);         // id -> {name, description, content}
     var AGENT_KINDS = ['text', 'number', 'date', 'email', 'yesno', 'choice', 'file'];
     var MAX_TOOL_RESULT = 8000;
-    var BUILTIN_TOOLS = ['ask_user', 'finish', 'handoff', 'give_up', 'load_skill', 'pick_record', 'set_field'];
+    var BUILTIN_TOOLS = ['ask_user', 'finish', 'handoff', 'give_up', 'load_skill', 'pick_record', 'set_field', 'show_card'];
 
     function limInt(v, d, lo, hi) { var n = parseInt(v, 10); return isNaN(n) ? d : Math.min(hi, Math.max(lo, n)); }
     function agentLimits(node) {
@@ -1037,6 +1121,13 @@
     // Tools whose rows pick_record can show as cards: data source searches (and, in JS, tools marked pick).
     function pickTools(node) {
       return (node.tools || []).filter(function (id) { var t = aiTools[id]; return !!t && (t.type === 'search' || !!t.pick); });
+    }
+    // Read-only tools with a card layout: show_card can show their result.
+    function cardTools(node) {
+      return (node.tools || []).filter(function (id) {
+        var t = aiTools[id];
+        return !!t && plainObject(t.card) && !t.write && !(t.type === 'rest' && restToolWrites(t));
+      });
     }
     // Fields the model may fill itself (finish, set_field); a file output is filled only by the user's upload.
     function valueOutputs(node) { return agentOutputs(node).filter(function (o) { return outputSpec(o).kind !== 'file'; }); }
@@ -1090,7 +1181,7 @@
     }
 
     function agentToolDefs(node) {
-      var outs = agentOutputs(node), vouts = valueOutputs(node), props = {}, req = [], picks = pickTools(node);
+      var outs = agentOutputs(node), vouts = valueOutputs(node), props = {}, req = [], picks = pickTools(node), cards = cardTools(node);
       vouts.forEach(function (o) { props[o.name] = outputJsonSchema(o); if (o.required !== false) req.push(o.name); });
       var defs = [
         { name: 'ask_user', description: 'Ask the user one question and wait for the answer. Use it only for information the user has to give.',
@@ -1122,6 +1213,13 @@
             tool: { type: 'string', enum: picks },
             args: { type: 'object', description: 'The search arguments, as for the tool itself' },
             question: { type: 'string', description: 'Shown above the cards' } }, required: ['tool'] } });
+      }
+      if (cards.length) {
+        defs.push({ name: 'show_card', description: 'Run one of these tools and show its result to the user as a card. Also returns the result to you. ' +
+            'Use it whenever the user asks to see this information. Tools: ' + cards.join(', '),
+          parameters: { type: 'object', properties: {
+            tool: { type: 'string', enum: cards },
+            args: { type: 'object', description: 'The arguments, as for the tool itself' } }, required: ['tool'] } });
       }
       if (vouts.length) {
         defs.push({ name: 'set_field', description: 'Fill one output field now (the form shows it straight away). finish still has to be called.',
@@ -1161,6 +1259,8 @@
       if (!node.sendPii) lines.push('Values like [PII_1] stand for personal data. Use them exactly as they are in tool arguments, ' +
                                     'fields and messages: the application puts the real value back.');
       if (pickTools(node).length) lines.push('To let the user choose one record, use pick_record instead of listing records in a question.');
+      if (cardTools(node).length) lines.push('To show the user information from ' + cardTools(node).join(' or ') +
+        ', call show_card instead of writing the values yourself. The user sees the card, so do not repeat its values in your reply.');
       var outs = agentOutputs(node);
       if (outs.length) {
         lines.push('Output fields: ' + outs.map(function (o) {
@@ -1303,8 +1403,8 @@
           }
           a.questions++;
           var q = unPiiText(a, String(args.question));
-          say(ctx, 'text', q);
-          a.waiting = { type: 'ask', prompt: q, spec: spec, field: out ? out.name : null, label: out ? (out.label || out.name) : 'Answer',
+          sayMd(ctx, q);
+          a.waiting = { type: 'ask', md: true, prompt: q, spec: spec, field: out ? out.name : null, label: out ? (out.label || out.name) : 'Answer',
                         pii: !!(out ? piiOf(out) : args.sensitive), redact: out ? redactMode(out) : null,
                         allowReveal: !(out && out.allowReveal === false) };
           return { wait: true };
@@ -1320,13 +1420,23 @@
           if (!rows.length) return { result: { rows: [], message: 'Nothing was found. Tell the user, or search again with other arguments.' } };
           a.questions++;
           var pq = unPiiText(a, String(args.question || 'Which one?'));
-          say(ctx, 'text', pq);
-          a.waiting = { type: 'pick', prompt: pq, noneLabel: 'None of these',
+          sayMd(ctx, pq);
+          a.waiting = { type: 'pick', md: true, prompt: pq, noneLabel: 'None of these',
                         items: rows.map(function (r, i) {
                           return { token: randomId().slice(0, 12) + i, title: recordTitle(pt, r) || 'Record ' + (i + 1),
                                    subtitle: pt.subtitle ? interpolate(pt.subtitle, r) : '', values: r };
                         }) };
           return { wait: true };
+        }
+        case 'show_card': {
+          var cts = cardTools(node), ct = cts.indexOf(args.tool) >= 0 ? aiTools[args.tool] : null;
+          if (!ct) return { result: { error: 'show_card needs one of these tools: ' + (cts.join(', ') || '(none)') } };
+          var cr = await agentRunTool(ctx, node, ct, args.tool, unPii(a, plainObject(args.args) ? args.args : {}));
+          if (cr && cr.error) return { result: rePii(ctx, node, a, cr) };
+          var cm = cr && cr.ok === false ? null : buildCardMessage(ct, args.tool, cr);
+          if (cm) ctx.out.push(cm);
+          return { result: rePii(ctx, node, a, cm ? { shown: true, data: cr }
+            : { shown: false, message: 'There was nothing to show. Tell the user.', data: cr === undefined ? null : cr }) };
         }
         case 'set_field': {
           var so = valueOutputs(node).find(function (o) { return o.name === args.field; });
@@ -1361,7 +1471,7 @@
           }
           if (errs.length) return { result: { error: 'Not finished: ' + errs.join('; ') + '. Ask the user or look it up, then call finish again.' } };
           Object.keys(vals).forEach(function (k) { ctx.st.slots[k] = vals[k]; touch(ctx, k); });
-          if (isFilled(args.message)) say(ctx, 'text', unPiiText(a, String(args.message)));
+          if (isFilled(args.message)) sayMd(ctx, unPiiText(a, String(args.message)));
           dbg(ctx, { event: 'agentDone', node: node.id, steps: a.steps, fields: Object.keys(vals) });
           return { next: agentDone(ctx, node, a, node.next) };
         }
@@ -1414,10 +1524,10 @@
         var m;
         try { m = await agentModel(ctx, node, a); }
         catch (e) { return agentFail(ctx, node, a, (e && e.message) || String(e)); }
-        if (m.calls.length) { if (m.text) say(ctx, 'text', unPiiText(a, m.text)); a.pending = m.calls; continue; }
+        if (m.calls.length) { if (m.text) sayMd(ctx, unPiiText(a, m.text)); a.pending = m.calls; continue; }
         if (m.text) {
-          say(ctx, 'text', unPiiText(a, m.text));
-          a.waiting = { type: 'reply', prompt: m.text, spec: { kind: 'text' }, label: 'Answer' };
+          sayMd(ctx, unPiiText(a, m.text));
+          a.waiting = { type: 'reply', md: true, prompt: m.text, spec: { kind: 'text' }, label: 'Answer' };
           return AWAIT;
         }
         if (++empty > 1) return agentFail(ctx, node, a, 'empty reply');
@@ -2144,7 +2254,7 @@
       switch (n.type) {
         case 'ask': say(ctx, 'text', interpolate(n.prompt, v)); break;
         case 'menu': if (n.prompt) say(ctx, 'text', interpolate(n.prompt, v)); break;
-        case 'agent': { var aw0 = ((st.agent || {})[n.id] || {}).waiting; if (aw0) say(ctx, 'text', aw0.prompt); break; }
+        case 'agent': { var aw0 = ((st.agent || {})[n.id] || {}).waiting; if (aw0) (aw0.md ? sayMd(ctx, aw0.prompt) : say(ctx, 'text', aw0.prompt)); break; }
         case 'summary': ctx.out.push(summaryMessage(ctx, n)); break;
         case 'verify':
           say(ctx, 'text', interpolate((n.prompts || {}).resume || 'Please enter the code I sent to {{' + n.slot + '}}.', verifyValues(ctx, n)));
