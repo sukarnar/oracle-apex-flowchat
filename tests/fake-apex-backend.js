@@ -125,6 +125,30 @@
     return errs.join('; ');
   }
 
+  function metaList(db, kind) { return kind === 'lovs' ? db.lovs : kind === 'connectors' ? db.connectors : kind === 'endpoints' ? restList(db) : db.ai[kind]; }
+  function restList(db) { return db.rest || (db.rest = [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); }
+  function names(o) { var r = {}; Object.keys(o || {}).forEach(function (k) { r[k] = null; }); return r; }
+  function checkAdmin(kind) { if (['connectors', 'endpoints', 'providers'].indexOf(kind) >= 0 && FakeApex.admin !== 'yes') fail('forbidden', 'You are not allowed to change connections.'); }
+  function metaInUse(db, kind, id) {
+    var users = [];
+    Object.keys(db.flows).forEach(function (f) {
+      db.flows[f].versions.forEach(function (v) {
+        if (v.status !== 'PUBLISHED') return;
+        var key = { connectors: 'connector', endpoints: 'endpoint', providers: 'provider' }[kind];
+        var hit = key ? JSON.stringify(v.definition).indexOf('"' + key + '":"' + id + '"') >= 0 : kind === 'lovs' ? JSON.stringify(v.definition).indexOf('"optionsFrom":"' + id + '"') >= 0
+          : v.definition.nodes.some(function (n) { return (n[kind] || []).indexOf(id) >= 0; });
+        if (hit) users.push(f + ' v' + v.version);
+      });
+    });
+    if (users.length) fail('in_use', '"' + id + '" is used by published flow(s): ' + users.join(', ') + '.');
+  }
+  function checkQuery(q) { if (!/^\s*(select|with)\s/i.test(q || '')) fail('invalid', 'the query must be a SELECT.'); }
+  function lovParams(q) {
+    var out = [];
+    q.replace(/:([A-Za-z]\w*)/g, function (_, n) { n = n.toLowerCase(); if (['app_user', 'fc_verified'].indexOf(n) < 0 && out.indexOf(n) < 0) out.push(n); });
+    return out;
+  }
+
   var handlers = {
     listFlows: function (db) {
       return Object.keys(db.flows).sort().map(function (id) {
@@ -194,7 +218,50 @@
     },
     sampleRows: function (db, p) { return clone(db.rows[p.id] || []).slice(0, p.limit || 20); },
     listConnectors: function (db) { return clone(db.connectors); },
-    listAi: function (db) { return clone(db.ai || { providers: [], tools: [], skills: [] }); },
+    listAi: function (db) {
+      var on = function (x) { return x.enabled !== false; }, ai = clone(db.ai);
+      ai.tools = ai.tools.filter(on); ai.skills = ai.skills.filter(on);
+      return ai;
+    },
+    // Definitions: the fake keeps one row per definition, in the shape listLovs / listAi return (plus the editor's keys).
+    listMeta: function (db) {
+      var on = function (x) { return Object.assign({}, clone(x), { enabled: x.enabled !== false }); };
+      var adm = FakeApex.admin === 'yes' ? { connectors: db.connectors.map(function (c) { return Object.assign(on(c), { target: c.target || 'fc_demo_connectors.' + c.id }); }),
+        endpoints: restList(db).map(function (e) { return Object.assign(on(e), { credential: e.credential === true ? 'DEMO_KEY' : e.credential, headers: names(e.headers) }); }),
+        providers: db.ai.providers.map(function (p) { return Object.assign(on(p), { baseUrl: p.baseUrl || 'https://llm.example.com/v1', headers: names(p.headers) }); }) } : {};
+      return Object.assign(adm, { lovs: db.lovs.map(on), skills: db.ai.skills.map(on),
+               tools: db.ai.tools.map(function (t) { return Object.assign(on(t), { type: t.type.toUpperCase() }); }) });
+    },
+    adminInfo: function () { return { access: FakeApex.admin, credentials: FakeApex.admin === 'yes' ? ['DEMO_KEY', 'LLM_KEY'] : [] }; },
+    testAdmin: function (db, p) {
+      checkAdmin(p.kind);
+      FakeApex.lastTest = clone(p);
+      if (/unreachable/.test(p.def.baseUrl || '')) return { ok: false, ms: 40, error: 'ORA-29273: HTTP request failed\nORA-24247: network access denied by access control list (ACL)' };
+      return p.kind === 'connectors' ? { ok: true, ms: 12, text: '{"ok":true}' } : p.kind === 'endpoints' ? { ok: true, status: 200, ms: 85, text: '{"status":"up"}' }
+        : { ok: true, status: 200, ms: 640, text: 'OK', toolCall: p.def.toolMode === 'native' ? /oss/.test(p.def.model) : undefined };
+    },
+    saveMeta: function (db, p) {
+      checkAdmin(p.kind);
+      var list = metaList(db, p.kind), old = list.find(function (x) { return x.id === p.id; }), d = clone(p.def);
+      if (p.isNew && old) fail('exists', '"' + p.id + '" already exists.');
+      if (p.isNew && !/^[a-z][a-z0-9_]{0,63}$/.test(p.id || '')) fail('invalid', 'the id must start with a letter and use only lowercase letters, digits and _ (64 at most).');
+      if (!p.isNew && !old) fail('error', '"' + p.id + '" no longer exists.');
+      if (old && !d.enabled) metaInUse(db, p.kind, p.id);
+      if (p.kind === 'lovs' && (!old || old.type === 'SQL')) { checkQuery(d.query); d.type = 'SQL'; d.params = lovParams(d.query); }
+      if (p.kind === 'tools') { if (!d.description) fail('invalid', 'the description is required: the model reads it to decide when to use the tool.'); d.type = d.type.toLowerCase(); }
+      if (p.kind === 'skills' && !(d.name && d.description && d.content)) fail('invalid', 'name, description and instructions are required.');
+      if (d.headers) { var oh = (old && old.headers) || {}; Object.keys(d.headers).forEach(function (k) { if (d.headers[k] === null) d.headers[k] = oh[k]; }); }
+      if (old) Object.assign(old, d); else list.push(Object.assign({ id: p.id }, d));
+      return null;
+    },
+    deleteMeta: function (db, p) {
+      checkAdmin(p.kind);
+      var list = metaList(db, p.kind);
+      metaInUse(db, p.kind, p.id);
+      list.splice(list.findIndex(function (x) { return x.id === p.id; }), 1);
+      return null;
+    },
+    previewLov: function (db, p) { checkQuery(p.query); return [{ value: 'A', label: 'First' }, { value: 'B', label: 'Second ' + JSON.stringify(p.params || {}) }]; },
     saveToolCard: function (db, p) {
       var t = db.ai.tools.find(function (x) { return x.id === p.id; });
       if (!t) fail('error', 'Tool "' + p.id + '" is not in FC_AI_TOOLS.');
@@ -203,7 +270,7 @@
       return null;
     },
     listRest: function (db) { return clone(db.rest || [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); },
-    listLovs: function (db) { return clone(db.lovs || []); },
+    listLovs: function (db) { return clone((db.lovs || []).filter(function (l) { return l.enabled !== false; })); },
     lovOptions: function (db, p) {
       var l = (db.lovs || []).find(function (x) { return x.id === p.id; });
       if (!l) fail('error', 'Unknown or disabled lookup list "' + p.id + '".');
@@ -285,6 +352,7 @@
 
   window.FakeApex = {
     log: [],
+    admin: localStorage.getItem('fake-apex-admin') || 'yes',   // yes | no | setup | error (the Admin tab's access)
     pluginAjaxId: 'PLUGIN_AJAX_ID_FOR_TESTS',
     get db() { return load(); },
     reset: function () { localStorage.removeItem(KEY); seedPromise = null; return ready(); },

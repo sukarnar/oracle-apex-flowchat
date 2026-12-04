@@ -45,7 +45,9 @@ const DESIGNER = {
       values: [['Automatic', 'auto'], ['Light', 'light'], ['Dark', 'dark']] },
     { seq: 3, prompt: 'Mode', type: 'SELECT LIST', def: 'database', req: true,
       help: 'Database: open, save and publish flows in the database (needs FC_DESIGNER). Files: work on JSON files only, like the standalone designer.',
-      values: [['Database', 'database'], ['Files', 'files']] }
+      values: [['Database', 'database'], ['Files', 'files']] },
+    { seq: 4, prompt: 'Admin Authorization Scheme', type: 'TEXT', def: '', req: false,
+      help: 'Name of the authorization scheme whose users may open the Admin tab and change connectors, REST APIs and AI models. Leave empty to switch the tab off for everyone.' }
   ],
   plsql: `
 -- FlowChat Designer region plugin. Needs FC_DESIGNER (db/09_fc_designer.sql) in the parsing schema.
@@ -88,7 +90,7 @@ begin
     sys.htp.p('{"error":"This designer region works on files only (Mode = Files)."}');
     return l_result;
   end if;
-  fc_designer.ajax;
+  fc_designer.ajax(p_admin_scheme => p_region.attribute_04);
   return l_result;
 end ajax;
 `

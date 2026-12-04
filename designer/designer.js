@@ -12,7 +12,7 @@
   function boot() {
 
   // ======================================================================== constants
-  const VERSION = '1.7.0 (agent cards)';
+  const VERSION = '1.9.0 (Admin tab)';
   const NODE_W = 230;
   const BUILTIN_USER = 'app_user';   // {{app_user}}: the signed-in user, filled in by the server
   const STORE_KEY = 'flowchat-designer:v1';
@@ -84,12 +84,14 @@
         <button type="button" data-tab="props" class="active" role="tab">Properties</button>
         <button type="button" data-tab="check" role="tab">Checklist <span class="badge" id="fcd-probBadge">0</span></button>
         <button type="button" data-tab="test" role="tab">Test</button>
-        <button type="button" data-tab="data" role="tab" title="Data source catalog">Data</button>
+        <button type="button" data-tab="data" role="tab" title="Data sources, lookup lists, agent tools and skills">Data</button>
         <button type="button" data-tab="json" role="tab">JSON</button>
+        <button type="button" data-tab="admin" role="tab" title="Connectors, REST APIs and AI models" hidden>Admin</button>
       </nav>
       <div class="tab-body" id="fcd-tab-props"></div>
       <div class="tab-body" id="fcd-tab-check" hidden></div>
       <div class="tab-body" id="fcd-tab-data" hidden></div>
+      <div class="tab-body" id="fcd-tab-admin" hidden></div>
       <div class="tab-body" id="fcd-tab-test" hidden>
         <div class="test-bar">
           <button type="button" class="btn primary" id="fcd-btnRunTest">Restart test</button>
@@ -322,7 +324,7 @@
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     box.append(h('div', { class: 'modal-head' }, h('b', { text: title }), h('button', { class: 'x', text: '×', title: 'Close', onclick: close })), body, foot);
     back.append(box);
-    back.addEventListener('pointerdown', (e) => { if (e.target === back) close(); });
+    back.addEventListener('pointerdown', (e) => { if (e.target === back && !opts.keep) close(); });   // keep: a form, so a stray click doesn't lose the edits
     document.addEventListener('keydown', onKey, true);
     ROOT.append(back);
     return { body, foot, close };
@@ -1856,8 +1858,10 @@
       if (cur && !dbLov(cur)) opts.push([cur, cur + ' (not in FC_LOVS)']);
       const el = sel(opts, cur, (v) => mutate(() => set(v), { panel: true }), { mono: true });
       el.classList.add('grow');
-      return h('div', { class: 'rowx' }, el,
-        h('button', { class: 'x', title: 'Reload lists from FC_LOVS', text: '↻', onclick: () => reloadLovs({ toast: true }) }));
+      return h('div', null, h('div', { class: 'rowx' }, el,
+        h('button', { class: 'x', title: 'Reload lists from FC_LOVS', text: '↻', onclick: () => reloadLovs({ toast: true }) })),
+        h('div', { class: 'rowx' }, cur && dbLov(cur) ? h('button', { class: 'lnk', text: 'Edit list', onclick: () => metaDialog('lovs', cur) }) : null,
+          h('button', { class: 'lnk', text: '+ New list', onclick: () => metaDialog('lovs', null, (id) => mutate(() => set(id), { panel: true })) })));
     }
     const listId = 'fcd-lovlist';
     let dl = document.getElementById(listId);
@@ -2513,9 +2517,11 @@
   function cardLink(x) {
     if (x.write || (BACKEND && x.missing) || S.mocks['toolw:' + x.id] === '1') return null;   // only read-only tools show cards
     const has = !!toolCard(x.id);
-    return h('div', { class: 'cardlnk' }, h('button', { class: 'lnk', text: has ? 'Edit card' : '+ Add card',
+    return h('span', { class: 'cardlnk' }, h('button', { class: 'lnk', text: has ? 'Edit card' : '+ Add card',
       title: 'How the result of ' + x.id + ' looks in the chat', onclick: () => cardDialog(x.id) }));
   }
+  const metaLinks = (kind) => (x) => (!BACKEND || x.missing ? (kind === 'tools' ? cardLink(x) : null)
+    : h('div', { class: 'deflinks' }, h('button', { class: 'lnk', text: 'Edit', 'aria-label': 'Edit ' + x.id, onclick: () => metaDialog(kind, x.id) }), kind === 'tools' ? cardLink(x) : null));
   function cardDialog(id) {
     const old = toolCard(id), src = old || {};
     const c = { layout: src.layout || (src.itemTitle || src.itemSubtitle || src.badge ? 'list' : src.fields ? 'facts' : ''),
@@ -2523,7 +2529,7 @@
       fields: (src.fields || []).map((f) => (typeof f === 'string' ? { label: '', value: f }
         : { label: f.label || '', value: String(f.value || '').replace(/^\{\{([A-Za-z_]\w*)\}\}$/, '$1') })),
       styles: Object.keys(src.badgeStyles || {}).map((k) => ({ value: k, style: src.badgeStyles[k] })) };
-    const d = modal('Card for ' + id, { width: '860px' });
+    const d = modal('Card for ' + id, { width: '860px', keep: true });
     const form = h('div'), side = h('div'), prev = h('div', { class: 'cardprev' });
     let last = null;                                     // the input that gets a clicked field name
     const bare = (v) => /^[A-Za-z_]\w*$/.test(v);
@@ -2709,9 +2715,12 @@
       if (cur.length) n[key] = cur; else delete n[key];
     }, { panel: true });
     wrap.append(idList('Tools it may use', cat.tools.slice(), n.tools || [], toggle('tools'),
-      BACKEND ? 'No tools in FC_AI_TOOLS yet.' : 'Tools come from FC_AI_TOOLS when the designer runs inside APEX. Add ids here to test them with mocks.', cardLink));
+      BACKEND ? 'No tools in FC_AI_TOOLS yet.' : 'Tools come from FC_AI_TOOLS when the designer runs inside APEX. Add ids here to test them with mocks.', metaLinks('tools')));
+    const newDef = (kind, label) => h('button', { class: 'lnk newdef', text: label, onclick: () => metaDialog(kind, null, (id) => toggle(kind)(id, true)) });
+    if (BACKEND) wrap.append(newDef('tools', '+ New tool'));
     wrap.append(idList('Skills it may load', cat.skills.map((x) => ({ id: x.id, description: x.description || x.name })), n.skills || [], toggle('skills'),
-      BACKEND ? 'No skills in FC_AI_SKILLS yet.' : 'Skills come from FC_AI_SKILLS when the designer runs inside APEX.'));
+      BACKEND ? 'No skills in FC_AI_SKILLS yet.' : 'Skills come from FC_AI_SKILLS when the designer runs inside APEX.', metaLinks('skills')));
+    if (BACKEND) wrap.append(newDef('skills', '+ New skill'));
     wrap.append(h('p', { class: 'hint', text: 'Built in: ask_user (a question rendered and checked by FlowChat), show_card (for tools with a card), finish, give_up, and handoff/load_skill when exits/skills are set.' }));
 
     // connections
@@ -3575,10 +3584,11 @@
   function setTab(tab) {
     S.tab = tab;
     ROOT.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    ['props', 'check', 'test', 'data', 'json'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    ['props', 'check', 'test', 'data', 'json', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
     if (tab === 'check') renderCheck();
     if (tab === 'json') renderJson();
     if (tab === 'data') renderData();
+    if (tab === 'admin') renderAdmin();
     if (tab === 'test') { renderMocks(); if (!testEngine) runTest(); }
   }
 
@@ -3720,11 +3730,13 @@
       try { S.rest = (await BACKEND.call('listRest')) || null; } catch (e) { S.rest = null; }
       // Older FC_DESIGNER packages have no listLovs: then lookup lists simply aren't checked.
       try { S.dbLovs = (await BACKEND.call('listLovs')) || []; lovError = null; } catch (e) { S.dbLovs = null; lovError = e.message; }
+      await loadAdminInfo();
       lovReloadAt = Date.now();
       save();
       renderCanvas();
       renderCheck();
       if (S.tab === 'data') renderData();
+      renderAdmin();
       if (opts.toast) toast('Reloaded ' + Object.keys(sources).length + ' data source(s) from the database.');
     } catch (e) {
       toast('Could not load data sources from the database: ' + e.message, 7000);
@@ -3873,6 +3885,347 @@
     q.focus();
   }
 
+  // ======================================================================== definitions
+  // Lookup lists, agent tools and skills live in the database, not in the flow: saving one changes it for
+  // every flow at once. Opened from the Data tab, or from the step that uses them.
+  const META = {
+    lovs: { label: 'Lookup lists', one: 'lookup list', desc: 'Options for Choice answers, read from the database by a query (FC_LOVS).' },
+    tools: { label: 'Agent tools', one: 'agent tool', desc: 'What an AI agent may do: call a connector, read a lookup list, search data or call a REST API (FC_AI_TOOLS).' },
+    skills: { label: 'Agent skills', one: 'agent skill', desc: 'Instructions an AI agent reads only when it needs them (FC_AI_SKILLS).' },
+    connectors: { label: 'Connectors', one: 'connector', desc: 'PL/SQL functions that flows and agent tools can run (FC_CONNECTORS).' },
+    endpoints: { label: 'REST APIs', one: 'REST API', desc: 'Services that REST call steps and agent tools can call (FC_REST_ENDPOINTS).' },
+    providers: { label: 'AI models', one: 'AI model', desc: 'Models that Agent steps can use (FC_AI_PROVIDERS).' }
+  };
+  let dataKind = 'sources';
+  const metaError = (e) => (/Unknown designer action/.test(e.message)
+    ? 'The FC_DESIGNER package in the database is older than this designer. Run db/09_fc_designer.sql, then try again.' : e.message);
+
+  function kindTabs(kinds, current, go) {
+    return h('div', { class: 'seg', role: 'tablist', 'aria-label': 'What to define' }, kinds.map((k) =>
+      h('button', { text: k[1], role: 'tab', 'aria-selected': String(current === k[0]), class: current === k[0] ? 'active' : '', onclick: () => go(k[0]) })));
+  }
+  // What this flow uses of each kind.
+  function metaUses(kind) {
+    if (kind === 'lovs') return Object.keys(lovUses());
+    if (kind === 'connectors') return Object.keys(connectorUses());
+    const key = { endpoints: 'endpoint', providers: 'provider' }[kind];
+    return key ? S.flow.nodes.map((n) => n[key]).filter(Boolean) : [].concat(...agentNodes().map((n) => n[kind] || []));
+  }
+  async function renderMeta(body, kind) {
+    const m = META[kind], list = h('div', { class: 'metalist' }, h('p', { class: 'hint', text: 'Loading…' }));
+    body.append(h('p', { class: 'pdesc', text: m.desc }),
+      h('div', { class: 'rowx' }, h('button', { class: 'btn primary', text: '+ New ' + m.one, onclick: () => metaDialog(kind, null) })), list);
+    let rows;
+    try { rows = (await BACKEND.call('listMeta'))[kind]; } catch (e) { list.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
+    if (!list.isConnected) return;      // the user moved on
+    const used = metaUses(kind);
+    list.replaceChildren(...(rows.length ? rows.map((r) => h('div', { class: 'flow-row' },
+      h('div', { class: 'grow' }, h('b', { class: 'mono', text: r.id }), r.description ? h('div', { class: 'hint', text: r.description }) : null,
+        ADMIN_KINDS.indexOf(kind) >= 0 ? h('div', { class: 'hint mono', text: r.model || r.baseUrl || r.target }) : null,
+        h('div', { class: 'badges' },
+          used.indexOf(r.id) >= 0 ? h('span', { class: 'pill always', text: 'used in this flow' }) : null,
+          kind === 'tools' ? h('span', { class: 'pill never', text: TOOL_TYPES.find((t) => t[0] === r.type)[1] }) : null,
+          r.write ? h('span', { class: 'pill sometimes', text: 'changes data' }) : null,
+          r.enabled ? null : h('span', { class: 'pill sometimes', text: 'disabled' }))),
+      h('button', { class: 'btn', text: 'Edit', 'aria-label': 'Edit ' + r.id, onclick: () => metaDialog(kind, r.id) })))
+      : [h('p', { class: 'hint', text: 'None yet.' })]));
+  }
+
+  const TOOL_TYPES = [['CONNECTOR', 'Connector'], ['LOV', 'Lookup list'], ['SEARCH', 'Data search'], ['REST', 'REST API']];
+  // :NAME parameters of a query, without the two the server fills and without text in quotes ('HH24:MI').
+  function queryParams(q) {
+    const out = [];
+    String(q || '').replace(/'[^']*'/g, '').replace(/:([A-Za-z]\w*)/g, (_, n) => {
+      n = n.toLowerCase();
+      if (n !== 'app_user' && n !== 'fc_verified' && out.indexOf(n) < 0) out.push(n);
+    });
+    return out;
+  }
+  // onSaved(id) runs after a save (a step selects the definition it just created).
+  async function metaDialog(kind, id, onSaved) {
+    let row = null;
+    if (id) {
+      try { row = (await BACKEND.call('listMeta'))[kind].find((r) => r.id === id); } catch (e) { toast(metaError(e), 9000); return; }
+      if (!row) { toast('"' + id + '" is not in the database.'); return; }
+    }
+    const c = Object.assign({ enabled: true }, clone(row || {}));
+    const d = modal((row ? 'Edit ' : 'New ') + META[kind].one + (row ? ': ' + id : ''), { width: '720px', keep: true });
+    const err = h('div', { class: 'prob error', role: 'alert', hidden: true });
+    const inp = (key, o) => {
+      o = o || {};
+      const el = h(o.rows ? 'textarea' : 'input', { class: 'in' + (o.mono ? ' mono' : ''), rows: o.rows || null, placeholder: o.ph || null, type: o.rows ? null : o.type || 'text', step: o.step || null,
+        spellcheck: o.mono ? 'false' : null });
+      el.value = c[key] === undefined || c[key] === null ? '' : c[key];
+      el.addEventListener('input', () => { c[key] = el.value; if (o.on) o.on(); });
+      return el;
+    };
+    if (!row) d.body.append(F('Id', inp('id', { mono: true, ph: { lovs: 'departments', tools: 'get_leave_balance', skills: 'leave_policy', connectors: 'create_request', endpoints: 'hr_api', providers: 'corp_llm' }[kind] }), "Lowercase letters, digits and _. It can't be changed later."));
+    const env = { isNew: !row, id: () => (row ? id : String(c.id || '').trim() || 'new_definition') };
+    const read = { lovs: lovForm, tools: toolForm, skills: skillForm, connectors: connectorForm, endpoints: endpointForm, providers: providerForm }[kind](d.body, c, inp, !!row, env);
+    d.body.append(checkbox('Enabled', c.enabled, (v) => { c.enabled = v; }), err,
+      h('p', { class: 'hint', style: 'margin:0', text: 'Saving changes it for every flow that uses it, straight away.' }));
+    const run = async (btn, action, payload, done) => {
+      btn.disabled = true; err.hidden = true;
+      try {
+        await BACKEND.call(action, payload);
+        d.close();
+        toast(done);
+        await loadDbMeta();
+        if (action === 'saveMeta' && onSaved) onSaved(payload.id); else renderProps();
+      } catch (e) { btn.disabled = false; err.textContent = metaError(e); err.hidden = false; err.scrollIntoView({ block: 'nearest' }); }
+    };
+    if (row) d.foot.append(h('button', { class: 'btn danger', text: 'Delete', style: 'margin-right:auto', onclick: (e) => {
+      if (window.confirm('Delete "' + id + '" from the database? This cannot be undone.')) run(e.currentTarget, 'deleteMeta', { kind, id }, 'Deleted "' + id + '".');
+    } }));
+    d.foot.append(h('button', { class: 'btn', text: 'Cancel', onclick: d.close }), h('button', { class: 'btn primary', text: 'Save', onclick: (e) => {
+      let def;
+      try { def = read(); } catch (x) { err.textContent = x.message; err.hidden = false; return; }
+      def.enabled = c.enabled;
+      const sid = row ? id : String(c.id || '').trim();
+      run(e.currentTarget, 'saveMeta', { kind, id: sid, isNew: !row, def }, 'Saved "' + sid + '".');
+    } }));
+    const first = d.body.querySelector('input,textarea');
+    if (first) first.focus();
+  }
+
+  function lovForm(body, c, inp, exists) {
+    body.append(F('Description', inp('description', { ph: 'Departments, by name' })));
+    if (exists && c.type === 'PLSQL') {
+      body.append(h('p', { class: 'hint', text: 'This list comes from the PL/SQL function ' + c.target + ', which is managed in the database.' }));
+      return () => ({ description: c.description });
+    }
+    // Start from a table: writes the query, which can then be changed.
+    const tbl = h('input', { class: 'in mono', placeholder: 'table or view', 'aria-label': 'Table or view', list: 'fcd-metatables' }), dl = h('datalist', { id: 'fcd-metatables' });
+    const cols = h('div', { class: 'grid2' });
+    BACKEND.call('listTables', {}).then((ts) => ts.forEach((t) => dl.append(h('option', { value: t.name })))).catch(() => {});
+    tbl.addEventListener('change', async () => {
+      const name = tbl.value.trim().toUpperCase();
+      cols.replaceChildren();
+      if (!name) return;
+      try {
+        const t = await BACKEND.call('describeTable', { name }), names = t.columns.filter((x) => mapColumnType(x.dataType)).map((x) => x.column);
+        const v = { value: (t.pk && t.pk[0]) || names[0], label: names.find((n) => /NAME|TITLE|LABEL|DESC/.test(n)) || names[1] || names[0] };
+        const write = () => { q.value = 'select ' + v.value.toLowerCase() + ', ' + v.label.toLowerCase() + '\n  from ' + name.toLowerCase() + '\n order by 2'; q.dispatchEvent(new Event('input')); };
+        cols.append(F('Saved value', sel(names, v.value, (x) => { v.value = x; write(); }, { mono: true })), F('Shown to the user', sel(names, v.label, (x) => { v.label = x; write(); }, { mono: true })));
+        write();
+      } catch (e) { toast(e.message, 6000); }
+    });
+    const prm = h('div'), out = h('div'), vals = {};
+    const drawParams = () => {
+      const ps = queryParams(c.query);
+      if (prm.dataset.ps === ps.join()) return;
+      prm.dataset.ps = ps.join();
+      prm.replaceChildren(...ps.map((p) => {
+        const el = h('input', { class: 'in', value: vals[p] || '', placeholder: 'test value', 'aria-label': 'Test value for ' + p });
+        el.addEventListener('input', () => { vals[p] = el.value; });
+        return h('div', { class: 'rowx' }, h('span', { class: 'mono', style: 'min-width:110px', text: ':' + p.toUpperCase() }), el);
+      }));
+    };
+    const q = inp('query', { mono: true, rows: 6, ph: 'select department_id, department_name\n  from departments\n order by 2', on: drawParams });
+    if (!exists) body.append(F('Start from a table (optional)', h('div', null, tbl, dl), 'Writes the query below for you.'), cols);
+    body.append(F('Query', q, 'First column: the saved value. Second column: what the user sees. :NAME takes an earlier answer, :APP_USER is the signed-in user.'), prm,
+      h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Preview options', onclick: async (e) => {
+        const btn = e.currentTarget, params = {};
+        queryParams(c.query).forEach((p) => { params[p] = vals[p] || ''; });
+        btn.disabled = true;
+        try {
+          const rows = await BACKEND.call('previewLov', { query: c.query || '', params });
+          out.replaceChildren(h('p', { class: 'hint', text: rows.length + ' option(s)' + (rows.length > 10 ? ', the first 10:' : '') }),
+            h('div', { class: 'metaopts' }, rows.slice(0, 10).map((r) => h('div', null, h('span', { class: 'mono', text: r.value }), h('span', { text: r.label })))));
+        } catch (x) { out.replaceChildren(h('div', { class: 'prob error', text: metaError(x) })); }
+        btn.disabled = false;
+      } })), out);
+    drawParams();
+    return () => ({ description: c.description, query: c.query });
+  }
+
+  // ---- Admin tab: connectors, REST APIs and AI models. Only for users of the admin authorization scheme.
+  const ADMIN_KINDS = ['connectors', 'endpoints', 'providers'];
+  let adminInfo = null, adminKind = 'connectors';
+  async function loadAdminInfo() {
+    // Older FC_DESIGNER packages have no adminInfo: then there is no Admin tab.
+    try { adminInfo = await BACKEND.call('adminInfo'); } catch (e) { adminInfo = null; }
+    const show = !!adminInfo && adminInfo.access !== 'no';
+    ROOT.querySelector('.tabs [data-tab=admin]').hidden = !show;
+    if (!show && S.tab === 'admin') setTab('props');
+  }
+  function renderAdmin() {
+    if (S.tab !== 'admin') return;
+    const body = $('tab-admin'), a = adminInfo ? adminInfo.access : 'setup';
+    body.textContent = '';
+    if (a !== 'yes') {
+      body.append(h('div', { class: 'ptitle', text: 'Admin' }),
+        h('p', { class: 'pdesc', text: a === 'error' ? 'The authorization scheme named for this tab does not exist in this application, or could not be checked.'
+          : 'This tab manages connectors, REST APIs and AI models. It is off until you choose who may use it.' }),
+        h('ol', { class: 'steps' }, h('li', { text: 'In App Builder, open Shared Components > Authorization Schemes and create a scheme for your administrators.' }),
+          h('li', { text: ROOT.dataset.ajaxIdentifier ? 'Edit this region and enter the scheme\'s name in Attributes > Admin Authorization Scheme.'
+            : "Change the FC_DESIGNER page process to fc_designer.ajax(p_admin_scheme => 'your scheme name');" }),
+          h('li', { text: 'Reload this page.' })));
+      return;
+    }
+    body.append(kindTabs(ADMIN_KINDS.map((k) => [k, META[k].label]), adminKind, (k) => { adminKind = k; renderAdmin(); }));
+    renderMeta(body, adminKind);
+  }
+
+  // Friendlier causes for the errors Oracle reports when it can't reach a host.
+  function netHint(t) {
+    return /ORA-24247/.test(t) ? "The database isn't allowed to connect to this host. Ask a DBA to add a network ACL for it."
+      : /ORA-(29024|28759|28860|29106|28750)/.test(t) ? "The host's certificate isn't trusted. Set the wallet that holds its certificate authority."
+      : /ORA-(12535|12541|12545|29276|12170)/.test(t) ? "The host didn't answer. Check the address and that the database can reach it." : '';
+  }
+  // A Test button that sends the form's current values, and shows what came back. extra() adds to the request.
+  function testBox(kind, env, note, controls, extra, show) {
+    const out = h('div', { 'aria-live': 'polite' });
+    return h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('span', { class: 'grow', text: 'Test' })), h('p', { class: 'hint', style: 'margin:0 0 8px', text: note }), controls,
+      h('button', { class: 'btn', text: 'Run test', onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true; out.replaceChildren(h('p', { class: 'hint', text: 'Running…' }));
+        try {
+          const r = await BACKEND.call('testAdmin', Object.assign({ kind, id: env.id(), isNew: env.isNew, def: env.def() }, extra()));
+          const text = r.error || r.text || '', hint = netHint(text);
+          out.replaceChildren(h('p', { class: 'testres ' + (r.ok ? 'good' : 'bad'), text: (r.ok ? (kind === 'connectors' ? 'It ran' : 'It works') : "It didn't work") + (r.status ? ' · HTTP ' + r.status : '') + ' · ' + r.ms + ' ms' }),
+            ...[hint, show && show(r)].filter(Boolean).map((t) => h('p', { class: 'hint', text: t })), text ? h('pre', { class: 'state', text }) : '');
+        } catch (x) { out.replaceChildren(h('div', { class: 'prob error', text: metaError(x) })); }
+        btn.disabled = false;
+      } }), out);
+  }
+  function credInput(c, inp) {
+    const el = inp('credential', { mono: true, ph: 'none' }), dl = h('datalist', { id: 'fcd-creds' }, ((adminInfo && adminInfo.credentials) || []).map((x) => h('option', { value: x })));
+    el.setAttribute('list', 'fcd-creds');
+    return F('Web Credential (static id)', h('div', null, el, dl), 'Created in APEX under Workspace Utilities > Web Credentials. The key stays there.');
+  }
+  // Extra headers: stored values are never sent to the browser, so an empty box keeps the stored one.
+  function headerRows(c) {
+    const rows = Object.keys(c.headers || {}).map((k) => ({ name: k, value: '', old: k })), box = h('div', { class: 'f' });
+    const cell = (r, k, ph, type) => { const el = h('input', { class: 'in', value: r[k], type, placeholder: ph, autocomplete: 'off', 'aria-label': 'Header ' + k });
+      el.addEventListener('input', () => { r[k] = el.value; }); return el; };
+    const draw = () => box.replaceChildren(h('label', { text: 'Extra headers' }), ...rows.map((r) => h('div', { class: 'rowx' }, cell(r, 'name', 'X-Header', 'text'),
+      cell(r, 'value', r.old ? 'stored, type to replace' : 'value', 'password'), h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => { rows.splice(rows.indexOf(r), 1); draw(); } }))),
+      h('button', { class: 'lnk', text: '+ Add header', onclick: () => { rows.push({ name: '', value: '' }); draw(); } }));
+    draw();
+    return { box, read: () => { const o = {}; rows.forEach((r) => { if (r.name.trim()) o[r.name.trim()] = r.value || null; }); return o; } };
+  }
+  const pickKeys = (c, keys) => { const o = { enabled: c.enabled }; keys.forEach((k) => { o[k] = c[k]; }); return o; };
+
+  function connectorForm(body, c, inp, exists, env) {
+    const rest = c.type === 'REST', def = () => pickKeys(c, ['target', 'description']);
+    const pl = h('textarea', { class: 'in mono', rows: 5, spellcheck: 'false' });
+    pl.value = JSON.stringify({ slots: {}, context: {}, appUser: (window.apex && apex.env && apex.env.APP_USER) || 'TEST_USER' }, null, 2);
+    body.append(F('Description', inp('description', { ph: 'Creates the leave request' })),
+      F(rest ? 'Address' : 'PL/SQL function', inp('target', { mono: true, ph: 'my_package.create_request' }), rest ? 'Receives the payload as a POST.' : 'Takes one CLOB of JSON and returns a CLOB of JSON.'));
+    if (!rest) body.append(h('details', { class: 'f' }, h('summary', { text: 'Example function' }), h('pre', { class: 'state', text:
+      'create or replace function create_request (p_payload in clob) return clob is\n  l_in  json_object_t := json_object_t.parse(p_payload);\n  l_out json_object_t := json_object_t();\nbegin\n' +
+      "  -- answers so far: l_in.get_object('slots').get_string('email')\n  l_out.put('ok', true);\n  return l_out.to_clob;\nend;" })));
+    env.def = def;
+    body.append(testBox('connectors', env, rest ? 'Sends this payload for real.' : 'Runs the function for real, then undoes its database changes. Anything it commits or sends stays.',
+      F('Payload (JSON)', pl), () => { let p; try { p = JSON.parse(pl.value); } catch (e) { p = null; }
+        if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('The payload is not a valid JSON object.'); return { payload: p }; },
+      (r) => (r.committed ? 'This function commits its own changes, so they were kept.' : '')));
+    return def;
+  }
+  function endpointForm(body, c, inp, exists, env) {
+    const ms = new Set(String(c.methods || 'GET').split(',')), hd = headerRows(c), path = h('input', { class: 'in mono', placeholder: '/status', 'aria-label': 'Path to request' });
+    body.append(F('Description', inp('description', { ph: 'HR service' })),
+      F('Address', inp('baseUrl', { mono: true, ph: 'https://api.example.com/v1' }), 'Flows can only call paths under this address.'),
+      h('div', { class: 'f' }, h('label', { text: 'Flows may' }), h('div', { class: 'checks' }, [['GET', 'Read (GET)'], ['POST', 'POST'], ['PUT', 'PUT'], ['PATCH', 'PATCH'], ['DELETE', 'DELETE']].map((m) =>
+        checkbox(m[1], ms.has(m[0]), (v) => { if (v) ms.add(m[0]); else ms.delete(m[0]); })))),
+      credInput(c, inp), h('details', { class: 'f' }, h('summary', { text: 'More settings' }), hd.box, F('Wallet', inp('wallet', { mono: true, ph: "APEX's own wallet" }), 'Only for a private certificate authority, e.g. file:/u01/wallets/corp.'),
+        h('div', { class: 'grid2' }, F('Timeout (seconds)', inp('timeout', { type: 'number', ph: '20' })), F('Largest answer (KB)', inp('maxKb', { type: 'number', ph: '1024' })))));
+    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'credential', 'wallet', 'timeout', 'maxKb', 'description']), { methods: [...ms].join(','), headers: hd.read() });
+    env.def = def;
+    body.append(testBox('endpoints', env, 'Sends one GET request with the settings above. Nothing is saved.', F('Path', path), () => ({ path: path.value.trim() })));
+    return def;
+  }
+  function providerForm(body, c, inp, exists, env) {
+    const hd = headerRows(c);
+    c.toolMode = c.toolMode || 'native';
+    body.append(F('Description', inp('description', { ph: 'GPT OSS 120B on the internal server' })),
+      F('Address', inp('baseUrl', { mono: true, ph: 'https://llm.example.com/v1' }), 'An OpenAI-style API (vLLM, Ollama, LiteLLM and others), up to and including /v1.'),
+      F('Model', inp('model', { mono: true, ph: 'openai/gpt-oss-120b' })), credInput(c, inp),
+      F('Tool calling', sel([['native', 'Native'], ['json', 'JSON replies']], c.toolMode, (v) => { c.toolMode = v; }), 'Choose JSON replies if the test shows that the model does not call tools.'),
+      h('details', { class: 'f' }, h('summary', { text: 'More settings' }), h('div', { class: 'grid2' }, F('Temperature', inp('temperature', { type: 'number', step: 'any', ph: '0.2' })),
+        F('Longest reply (tokens)', inp('maxTokens', { type: 'number', ph: 'server default' })), F('Timeout (seconds)', inp('timeout', { type: 'number', ph: '120' })), F('Wallet', inp('wallet', { mono: true, ph: "APEX's own wallet" }))), hd.box));
+    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'model', 'credential', 'wallet', 'toolMode', 'temperature', 'maxTokens', 'timeout', 'description']), { headers: hd.read() });
+    env.def = def;
+    body.append(testBox('providers', env, 'Sends one short message to the model. Nothing is saved.', null, () => ({}),
+      (r) => (!r.ok || r.toolCall === undefined ? '' : r.toolCall ? 'Tool calling works.' : 'The model answered but did not call the test tool. If it keeps doing that, choose JSON replies.')));
+    return def;
+  }
+
+  function skillForm(body, c, inp) {
+    body.append(F('Name', inp('name', { ph: 'Leave policy' })),
+      F('When to use it', inp('description', { ph: 'Rules for annual and sick leave' }), 'The agent always sees this line, and uses it to decide whether to read the instructions.'),
+      F('Instructions', inp('content', { rows: 12, ph: 'Annual leave needs two weeks notice…' })));
+    return () => ({ name: c.name, description: c.description, content: c.content });
+  }
+
+  function toolForm(body, c, inp) {
+    c.type = c.type || 'CONNECTOR';
+    const props = (c.parameters && c.parameters.properties) || {}, reqd = (c.parameters && c.parameters.required) || [];
+    // Simple parameters get a table; anything richer (enums, nested objects) stays JSON.
+    const simple = !c.parameters || (Object.keys(c.parameters).every((k) => ['type', 'properties', 'required'].indexOf(k) >= 0) &&
+      Object.keys(props).every((k) => Object.keys(props[k]).every((x) => x === 'type' || x === 'description') && ['string', 'number', 'integer', 'boolean'].indexOf(props[k].type) >= 0));
+    let asJson = !simple;
+    const rows = simple ? Object.keys(props).map((k) => ({ name: k, type: props[k].type, desc: props[k].description || '', req: reqd.indexOf(k) >= 0 })) : [];
+    c.parText = c.parameters ? JSON.stringify(c.parameters, null, 2) : '';
+    c.reqText = JSON.stringify(c.request || { method: 'GET', path: '/' }, null, 2);
+    const schema = () => {
+      if (asJson) return c.parText.trim() ? parse(c.parText, 'The parameters are') : null;
+      const o = { type: 'object', properties: {} }, req = [];
+      rows.filter((r) => r.name.trim()).forEach((r) => {
+        const n = r.name.trim();
+        o.properties[n] = { type: r.type };
+        if (r.desc.trim()) o.properties[n].description = r.desc.trim();
+        if (r.req) req.push(n);
+      });
+      if (req.length) o.required = req;
+      return Object.keys(o.properties).length ? o : null;
+    };
+    const parse = (t, what) => {
+      let o = null;
+      try { o = JSON.parse(t); } catch (e) { /* reported below */ }
+      if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error(what + ' not a valid JSON object.');
+      return o;
+    };
+    const targets = () => ({ CONNECTOR: (S.dbConnectors || []).map((x) => x.id), LOV: (S.dbLovs || []).map((x) => x.id),
+      SEARCH: Object.keys(S.dbCatalog || {}), REST: (S.rest || []).map((x) => x.id) }[c.type]);
+    const box = h('div'), pbox = h('div');
+    const cell = (r, k, ph) => { const el = h('input', { class: 'in' + (k === 'name' ? ' mono' : ''), value: r[k], placeholder: ph, 'aria-label': ph }); el.addEventListener('input', () => { r[k] = el.value; }); return el; };
+    const drawPar = () => {
+      if (asJson) { pbox.replaceChildren(F('What the agent must supply (JSON schema)', inp('parText', { mono: true, rows: 8 }))); return; }
+      pbox.replaceChildren(h('div', { class: 'f' }, h('label', { text: 'What the agent must supply' }),
+        rows.map((r) => h('div', { class: 'rowx' }, cell(r, 'name', 'name'), sel([['string', 'Text'], ['number', 'Number'], ['integer', 'Whole number'], ['boolean', 'Yes / no']], r.type, (v) => { r.type = v; }),
+          cell(r, 'desc', 'description'), h('label', { class: 'check', style: 'margin:0' }, (() => { const cb = h('input', { type: 'checkbox', checked: r.req }); cb.addEventListener('change', () => { r.req = cb.checked; }); return cb; })(), 'required'),
+          h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => { rows.splice(rows.indexOf(r), 1); drawPar(); } }))),
+        h('div', { class: 'rowx' }, h('button', { class: 'lnk', text: '+ Add parameter', onclick: () => { rows.push({ name: '', type: 'string', desc: '', req: false }); drawPar(); } }),
+          h('span', { class: 'hint', text: '·' }), h('button', { class: 'lnk', text: 'Edit as JSON', onclick: () => { const o = schema(); c.parText = o ? JSON.stringify(o, null, 2) : ''; asJson = true; drawPar(); } }))));
+    };
+    // A list's or data source's own parameters are a good start.
+    const suggest = () => {
+      if (asJson || rows.some((r) => r.name.trim())) return;
+      const l = c.type === 'LOV' ? ((dbLov(c.target) || {}).params || []) : c.type === 'SEARCH' ? ((sourceDef(c.target) || {}).fields || []).filter((f) => f.searchable).map((f) => f.field) : [];
+      rows.length = 0;
+      l.forEach((n) => rows.push({ name: n, type: 'string', desc: '', req: c.type === 'LOV' }));
+      drawPar();
+    };
+    const draw = () => {
+      const opts = [['', '— choose —']].concat((targets() || []).map((x) => [x, x]));
+      if (c.target && !opts.some((o) => o[0] === c.target)) opts.push([c.target, c.target + ' (not found)']);
+      box.replaceChildren(h('div', { class: 'grid2' },
+        F('It runs a', sel(TOOL_TYPES, c.type, (v) => { c.type = v; c.target = ''; draw(); })),
+        F(TOOL_TYPES.find((t) => t[0] === c.type)[1], sel(opts, c.target || '', (v) => { c.target = v; suggest(); }, { mono: true }))));
+      if (c.type === 'CONNECTOR') box.append(checkbox('It changes data (the user is asked to confirm first)', c.write, (v) => { c.write = v; draw(); }));
+      if (c.type === 'REST') box.append(F('Request (JSON)', inp('reqText', { mono: true, rows: 6 }), '{{name}} inserts what the agent supplies. Anything but GET asks the user to confirm first.'));
+      if ((c.type === 'CONNECTOR' && c.write) || c.type === 'REST') box.append(F('Confirmation question', inp('confirmText', { ph: 'Book {{days}} days of leave from {{start_date}}?' })));
+      if (c.type === 'SEARCH') box.append(h('div', { class: 'grid2' }, F('Title of each record', inp('titleTemplate', { ph: '{{last_name}}, {{first_name}}' })),
+        F('Second line', inp('subtitleTemplate', { ph: '{{department}}' }))), F('Most records to return', inp('maxRows', { type: 'number', ph: '10' })));
+    };
+    draw(); drawPar();
+    body.append(F('What it does', inp('description', { rows: 2, ph: 'Leave balance (days) of the signed-in user, by type' }), 'The agent reads this to decide when to use the tool.'), box, pbox);
+    return () => ({ type: c.type, target: c.target, description: c.description, parameters: schema(), write: c.type === 'CONNECTOR' && !!c.write, confirmText: c.confirmText,
+      maxRows: c.maxRows || 10, titleTemplate: c.titleTemplate, subtitleTemplate: c.subtitleTemplate, request: c.type === 'REST' ? parse(c.reqText, 'The request is') : null });
+  }
+
   // ======================================================================== data tab (catalog)
   // The designer's copy of the server registry (FC_DATA_SOURCES / FC_DATA_SOURCE_FIELDS). Catalog edits
   // are saved with the draft but are not part of the flow, so they aren't in undo history.
@@ -3919,6 +4272,10 @@
     const body = $('tab-data');
     if (S.tab !== 'data') return;
     body.textContent = '';
+    if (BACKEND) {
+      body.append(kindTabs([['sources', 'Data sources']].concat(['lovs', 'tools', 'skills'].map((k) => [k, META[k].label])), dataKind, (k) => { dataKind = k; renderData(); }));
+      if (dataKind !== 'sources') { renderMeta(body, dataKind); return; }
+    }
     const cat = catalog();
     const ids = Object.keys(cat);
     if (!S.dataSel || !cat[S.dataSel]) S.dataSel = ids[0] || null;

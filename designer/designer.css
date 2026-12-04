@@ -161,6 +161,7 @@
 
 /* problems & checklist */
 .fcd .prob { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-radius: 8px; margin-bottom: 6px; font-size: 12.5px; cursor: pointer; }
+.fcd .prob[hidden] { display: none; }
 .fcd .prob.error { background: var(--err-bg); color: var(--err); }
 .fcd .prob.warning { background: var(--warn-bg); color: var(--warn); }
 .fcd .prob .where { font-family: var(--mono); font-size: 11px; opacity: .85; margin-left: auto; white-space: nowrap; }
@@ -196,7 +197,24 @@
 .fcd .modal-body { padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .fcd .modal-foot { padding: 10px 16px 14px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
 .fcd .modal-foot:empty { display: none; }
-.fcd .cardlnk { margin: -8px 0 10px 21px; }
+.fcd .cardlnk, .fcd .deflinks { display: flex; gap: 14px; margin: -8px 0 10px 21px; }
+.fcd .deflinks .cardlnk { margin: 0; }
+.fcd .newdef { display: block; margin: -4px 0 14px; }
+.fcd .seg { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+.fcd .seg button { border: 1px solid var(--border); background: none; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; cursor: pointer; color: var(--muted); }
+.fcd .seg button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.fcd .tabs button[hidden] { display: none; }
+.fcd .tabs { flex-wrap: wrap; }
+.fcd .checks { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.fcd .steps { margin: 0; padding-left: 20px; font-size: 13px; }
+.fcd .steps li { margin-bottom: 6px; }
+.fcd details.f > summary { cursor: pointer; font-size: 12.5px; color: var(--accent); margin-bottom: 8px; }
+.fcd .testres { margin: 10px 0 4px; font-size: 13px; font-weight: 550; }
+.fcd .testres.good { color: var(--ok); }
+.fcd .testres.bad { color: var(--err); }
+.fcd .metalist { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.fcd .metalist .hint { overflow-wrap: anywhere; }
+.fcd .metaopts > div { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .fcd .cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 0 20px; }
 .fcd .cardgrid > * { min-width: 0; }
 .fcd .flow-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }

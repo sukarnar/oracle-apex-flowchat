@@ -167,6 +167,7 @@ flows are all inside it as plugin files, so nothing else needs uploading.
      files only, like the standalone designer.
    - **Height:** a CSS length (default `calc(100vh - 140px)`).
    - **Theme:** Automatic, Light or Dark.
+   - **Admin Authorization Scheme:** who may use the Admin tab (see below). Empty: nobody.
 4. **Protect the page or the region with an authorization scheme.** Anyone who can open it can
    publish flows and change data source definitions.
 
@@ -233,6 +234,22 @@ With `data-backend="apex"` the designer works directly against the database:
   - **Create from table…** reads `USER_TAB_COLUMNS` and the primary key, guesses the version
     column, and skips unsupported types such as CLOB.
   - Unsaved local edits survive a reload, flagged as "changed here".
+- **Definitions:** the Data tab also edits **Lookup lists** (`FC_LOVS`), **Agent tools** (`FC_AI_TOOLS`) and
+  **Agent skills** (`FC_AI_SKILLS`). The same editors open from the step that uses them (**Edit list**,
+  **+ New list**, **+ New tool**, **+ New skill**).
+  - Saving changes a definition for every flow at once; there are no draft versions.
+  - A lookup list must be one SELECT with two columns. The server checks it before saving, and **Preview
+    options** runs it without saving. It runs with the FlowChat schema's rights.
+  - Deleting or disabling is refused while a published flow uses the definition.
+  - PL/SQL lists keep their function; only the description and Enabled can be changed here.
+- **Admin tab:** edits **Connectors** (`FC_CONNECTORS`), **REST APIs** (`FC_REST_ENDPOINTS`) and **AI models**
+  (`FC_AI_PROVIDERS`), each with a test that uses the form's values without saving them.
+  - Only users of the authorization scheme named in the region's **Admin Authorization Scheme** can use it; the
+    server checks this on every request. Without the plugin: `fc_designer.ajax(p_admin_scheme => 'FlowChat Admin');`.
+  - Keys stay in APEX Web Credentials. Values of extra headers are stored but never sent back to the browser.
+  - Testing a connector runs it for real and then rolls back. Anything it commits or sends stays.
+  - FlowChat's own tables can't be saved as data sources, so a flow can't change connections. Lookup queries can
+    still read every table in the schema, so give the designer page only to people you trust with that data.
 - **Checklist:** also warns when a flow uses a data source that isn't saved in the database
   (an error, which blocks publishing) or has unsaved changes, or a connector that isn't registered
   in `FC_CONNECTORS`.
@@ -1785,7 +1802,8 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 - **The REST call node's and REST tools' PL/SQL (`run_rest`, `rest_call`, `rest_tool` and the other `rest_*` helpers in `FC_ENGINE`,
   `17_rest_endpoints.sql`, `list_rest` in `FC_DESIGNER`) has not been compiled or called a real API
   yet.** It mirrors the tested JavaScript engine.
-- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `save_tool_card` in FC_DESIGNER) have not been compiled
+- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `save_tool_card`, `save_meta`,
+  `delete_meta`, `preview_lov` and the Admin tab's functions in FC_DESIGNER) have not been compiled
   yet.** They mirror `buildCardMessage` in `widget/flowchat-engine.js` (`tests/agent.test.js`).
 - **`fc_automate.list_flows`, the per-person flows (`FC_AUTOMATE_USERS.FLOWS`, `map_user`'s `p_flows`), the
   `DOMAIN\user` handling in LOCAL mode and the `flows` ORDS template have not been compiled yet.** They
