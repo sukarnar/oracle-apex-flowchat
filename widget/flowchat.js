@@ -1202,6 +1202,12 @@
     }
   }
 
+  // A card message on its own, as the chat shows it (the designer's card preview).
+  FlowChatElement.renderCard = function (msg) {
+    var host = document.createElement('div'), root = host.attachShadow({ mode: 'open' });
+    root.append(h('style', null, CSS), dataCard(msg));
+    return host;
+  };
   FlowChatElement.RestTransport = RestTransport;
   FlowChatElement.ApexTransport = ApexTransport;
   FlowChatElement.LocalTransport = LocalTransport;

@@ -195,6 +195,13 @@
     sampleRows: function (db, p) { return clone(db.rows[p.id] || []).slice(0, p.limit || 20); },
     listConnectors: function (db) { return clone(db.connectors); },
     listAi: function (db) { return clone(db.ai || { providers: [], tools: [], skills: [] }); },
+    saveToolCard: function (db, p) {
+      var t = db.ai.tools.find(function (x) { return x.id === p.id; });
+      if (!t) fail('error', 'Tool "' + p.id + '" is not in FC_AI_TOOLS.');
+      if (p.card && t.write) fail('invalid', '"' + p.id + '" changes data, so it cannot show a card.');
+      if (p.card) t.card = clone(p.card); else delete t.card;
+      return null;
+    },
     listRest: function (db) { return clone(db.rest || [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); },
     listLovs: function (db) { return clone(db.lovs || []); },
     lovOptions: function (db, p) {

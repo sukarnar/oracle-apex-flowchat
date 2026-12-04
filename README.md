@@ -1032,8 +1032,13 @@ well for small toolsets (5–8 tools); if their tool calls misbehave on your ser
 
 ### Cards
 
-Give a read-only tool a layout in `FC_AI_TOOLS.CARD` (JSON), and agents that list the tool can show its
-result as a card. No flow change is needed:
+Give a read-only tool a card, and agents that list the tool can show its result as a card.
+
+**In the designer:** select the Agent node, tick the tool under *Tools it may use* and click **+ Add card**.
+Paste an example of the tool's result to see a preview. **Save card** writes to the tool in the database, so
+every agent that uses the tool gets the card at once; the flow itself doesn't change.
+
+**In SQL:** set the layout in `FC_AI_TOOLS.CARD` (JSON):
 
 ```sql
 update fc_ai_tools
@@ -1780,7 +1785,7 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 - **The REST call node's and REST tools' PL/SQL (`run_rest`, `rest_call`, `rest_tool` and the other `rest_*` helpers in `FC_ENGINE`,
   `17_rest_endpoints.sql`, `list_rest` in `FC_DESIGNER`) has not been compiled or called a real API
   yet.** It mirrors the tested JavaScript engine.
-- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `FC_AI_TOOLS.CARD`) have not been compiled
+- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `save_tool_card` in FC_DESIGNER) have not been compiled
   yet.** They mirror `buildCardMessage` in `widget/flowchat-engine.js` (`tests/agent.test.js`).
 - **`fc_automate.list_flows`, the per-person flows (`FC_AUTOMATE_USERS.FLOWS`, `map_user`'s `p_flows`), the
   `DOMAIN\user` handling in LOCAL mode and the `flows` ORDS template have not been compiled yet.** They

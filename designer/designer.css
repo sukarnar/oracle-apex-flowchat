@@ -196,6 +196,9 @@
 .fcd .modal-body { padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .fcd .modal-foot { padding: 10px 16px 14px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
 .fcd .modal-foot:empty { display: none; }
+.fcd .cardlnk { margin: -8px 0 10px 21px; }
+.fcd .cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 0 20px; }
+.fcd .cardgrid > * { min-width: 0; }
 .fcd .flow-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
 .fcd .flow-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); text-align: left; }
 .fcd .flow-row.current { border-color: var(--accent); }

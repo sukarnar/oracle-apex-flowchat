@@ -3148,7 +3148,7 @@
 
   var api = { createEngine: createEngine, createMemorySource: createMemorySource, parseValue: parseValue, openAIProvider: openAIProvider,
               runBatch: runBatch, describeTurn: describeTurn, renderTurn: renderTurn, replyInput: replyInput,
-              evalCond: evalCond, interpolate: interpolate, parseFile: parseFile, maskJsonText: maskJsonText };
+              evalCond: evalCond, interpolate: interpolate, buildCardMessage: buildCardMessage, parseFile: parseFile, maskJsonText: maskJsonText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.FlowChatEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

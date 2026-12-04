@@ -12,7 +12,7 @@
   function boot() {
 
   // ======================================================================== constants
-  const VERSION = '1.6.0 (phase D: verify step, lookup lists)';
+  const VERSION = '1.7.0 (agent cards)';
   const NODE_W = 230;
   const BUILTIN_USER = 'app_user';   // {{app_user}}: the signed-in user, filled in by the server
   const STORE_KEY = 'flowchat-designer:v1';
@@ -2487,18 +2487,147 @@
     S.flow.nodes.forEach((n) => { if (n.type === 'agent') (n.outputs || []).forEach((o) => { if (o && o.name && out.indexOf(o.name) < 0) out.push(o.name); }); });
     return out;
   }
-  function idList(label, all, chosen, onToggle, hint) {
+  function idList(label, all, chosen, onToggle, hint, extra) {
     const box = h('div', { class: 'card' }, h('div', { class: 'card-h', text: label }));
     const ids = all.map((x) => x.id);
     chosen.forEach((id) => { if (ids.indexOf(id) < 0) all = all.concat([{ id, description: BACKEND ? '(not in the database registry)' : '(mocked in Test)', missing: true }]); });
     if (!all.length) box.append(h('p', { class: 'hint', text: hint }));
-    all.forEach((x) => box.append(checkbox(x.id + (x.description ? ' — ' + x.description : '') + (x.write ? ' (writes; asks the user to confirm)' : ''),
-      chosen.indexOf(x.id) >= 0, (c) => onToggle(x.id, c))));
+    all.forEach((x) => {
+      const on = chosen.indexOf(x.id) >= 0, more = on && extra ? extra(x) : null;
+      box.append(checkbox(x.id + (x.description ? ' — ' + x.description : '') + (x.write ? ' (writes; asks the user to confirm)' : ''), on, (c) => onToggle(x.id, c)));
+      if (more) box.append(more);
+    });
     const add = h('input', { class: 'in mono', placeholder: 'add by id, then Enter' });
     add.addEventListener('keydown', (e) => { if (e.key === 'Enter' && add.value.trim()) { e.preventDefault(); onToggle(add.value.trim(), true); } });
     box.append(add);
     return box;
   }
+  // ---- cards: how show_card lays out a tool's result. The card belongs to the tool (FC_AI_TOOLS.CARD), not to
+  // the flow, so it is saved on its own. In file mode it is kept with the test data.
+  function toolCard(id) {
+    const reg = toolReg(id);
+    if (reg.id) return reg.card || null;
+    if (S.mocks['card:' + id] === undefined) return {};   // not in the registry: an automatic layout in Test
+    try { return JSON.parse(S.mocks['card:' + id]); } catch (e) { return {}; }
+  }
+  function cardLink(x) {
+    if (x.write || (BACKEND && x.missing) || S.mocks['toolw:' + x.id] === '1') return null;   // only read-only tools show cards
+    const has = !!toolCard(x.id);
+    return h('div', { class: 'cardlnk' }, h('button', { class: 'lnk', text: has ? 'Edit card' : '+ Add card',
+      title: 'How the result of ' + x.id + ' looks in the chat', onclick: () => cardDialog(x.id) }));
+  }
+  function cardDialog(id) {
+    const old = toolCard(id), src = old || {};
+    const c = { layout: src.layout || (src.itemTitle || src.itemSubtitle || src.badge ? 'list' : src.fields ? 'facts' : ''),
+      title: src.title || '', from: src.from || '', itemTitle: src.itemTitle || '', itemSubtitle: src.itemSubtitle || '', badge: src.badge || '',
+      fields: (src.fields || []).map((f) => (typeof f === 'string' ? { label: '', value: f }
+        : { label: f.label || '', value: String(f.value || '').replace(/^\{\{([A-Za-z_]\w*)\}\}$/, '$1') })),
+      styles: Object.keys(src.badgeStyles || {}).map((k) => ({ value: k, style: src.badgeStyles[k] })) };
+    const d = modal('Card for ' + id, { width: '860px' });
+    const form = h('div'), side = h('div'), prev = h('div', { class: 'cardprev' });
+    let last = null;                                     // the input that gets a clicked field name
+    const bare = (v) => /^[A-Za-z_]\w*$/.test(v);
+    const build = () => {
+      const o = {}, put = (k) => { if (c[k].trim()) o[k] = c[k].trim(); };
+      put('title'); if (c.layout) o.layout = c.layout; put('from');
+      if (c.layout === 'list') {
+        put('itemTitle'); put('itemSubtitle'); put('badge');
+        const st = {};
+        c.styles.forEach((r) => { if (r.value.trim()) st[r.value.trim()] = r.style; });
+        if (o.badge && Object.keys(st).length) o.badgeStyles = st;
+      } else if (c.layout) {
+        const fs = c.fields.filter((f) => f.value.trim()).map((f) => {
+          const v = f.value.trim(), l = f.label.trim();
+          return bare(v) && !l ? v : { label: l, value: bare(v) ? '{{' + v + '}}' : v };
+        });
+        if (fs.length) o.fields = fs;
+      }
+      return o;
+    };
+    const sample = () => { try { return JSON.parse(ta.value); } catch (e) { return null; } };
+    const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    const refresh = () => {
+      const data = sample(), reg = toolReg(id);
+      ta.classList.toggle('bad', !isObj(data));
+      const msg = isObj(data) ? FlowChatEngine.buildCardMessage({ card: build(), title: reg.titleTemplate, subtitle: reg.subtitleTemplate }, id, data) : null;
+      const el = msg ? FlowChat.renderCard(msg) : h('p', { class: 'hint', text: isObj(data)
+        ? 'Nothing to show yet. Paste an example of what this tool returns below' + (c.from ? ', or check "Data is in".' : '.') : 'The example result is not a JSON object.' });
+      if (msg && /^(light|dark)$/.test(ROOT.dataset.theme || '')) el.setAttribute('theme', ROOT.dataset.theme);
+      prev.replaceChildren(el);
+      // names to click: the result's parts for "Data is in", its own values for the title, else the shown data's fields
+      const at = last && last.isConnected ? last.dataset.names : '';
+      let part = data;
+      if (at) part = data;
+      else if (c.from.trim()) c.from.trim().split('.').forEach((k) => { part = isObj(part) ? part[k] : undefined; });
+      else if (isObj(data)) part = Array.isArray(data.rows) ? data.rows : Array.isArray(data.options) ? data.options : data;
+      const row = Array.isArray(part) ? part.find(isObj) : part;
+      chips.replaceChildren(...Object.keys(isObj(row) ? row : {}).filter((k) => (row[k] !== null && typeof row[k] === 'object') === (at === 'parts')).map((k) =>
+        h('button', { type: 'button', text: k, title: 'Insert into the box you were typing in', onpointerdown: (e) => e.preventDefault(), onclick: () => {
+          if (!last || !last.isConnected) return;
+          const el2 = last, t = el2.dataset.key === '1' ? k : '{{' + k + '}}', at = el2.selectionStart;
+          if (el2.dataset.key === '1') el2.value = k; else el2.value = el2.value.slice(0, at) + t + el2.value.slice(el2.selectionEnd);
+          el2.dispatchEvent(new Event('input')); el2.focus();
+        } })));
+    };
+    const inp = (obj, key, o) => {
+      const el = h('input', { class: 'in' + (o && o.mono ? ' mono' : ''), value: obj[key], placeholder: (o && o.ph) || null, 'aria-label': (o && o.aria) || null });
+      if (o && o.key) el.dataset.key = '1';
+      if (o && o.names) el.dataset.names = o.names;
+      el.addEventListener('focus', () => { last = el; refresh(); });
+      el.addEventListener('input', () => { obj[key] = el.value; refresh(); });
+      return el;
+    };
+    const rows = (list, make, blank, add) => h('div', null,
+      list.map((r) => h('div', { class: 'rowx' }, make(r), h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => { list.splice(list.indexOf(r), 1); draw(); } }))),
+      h('button', { class: 'lnk', text: add, onclick: () => { list.push(blank()); draw(); } }));
+    const draw = () => {
+      form.replaceChildren();
+      form.append(F('Layout', sel([['', 'Automatic'], ['stats', 'Big numbers'], ['facts', 'Labels and values'], ['list', 'List'], ['table', 'Table']],
+        c.layout, (v) => { c.layout = v; draw(); })));
+      form.append(F('Title', inp(c, 'title', { names: 'top', ph: 'e.g. Days left in {{year}}' }), 'Can use values from the top level of the result.'));
+      form.append(F('Data is in', inp(c, 'from', { mono: true, key: true, names: 'parts', ph: 'e.g. requests' }), 'The part of the result to show. Empty: the rows, or the whole result.'));
+      if (c.layout === 'list') {
+        form.append(F('Title of each row', inp(c, 'itemTitle', { ph: '{{leaveType}}, {{days}} days' })),
+          F('Second line', inp(c, 'itemSubtitle', { ph: 'From {{firstDay}}' })),
+          F('Status label', inp(c, 'badge', { mono: true, key: true, ph: 'e.g. status' }), 'A field shown as a label on the right.'));
+        form.append(F('Label colors', rows(c.styles, (r) => [inp(r, 'value', { mono: true, ph: 'BOOKED', aria: 'Value' }),
+          sel([['good', 'Green'], ['warning', 'Amber'], ['bad', 'Red']], r.style, (v) => { r.style = v; refresh(); })],
+          () => ({ value: '', style: 'good' }), '+ Add color')));
+      } else if (c.layout) {
+        form.append(F(c.layout === 'table' ? 'Columns' : 'Values', rows(c.fields, (r) => [inp(r, 'label', { ph: 'Label (automatic)', aria: 'Label' }),
+          inp(r, 'value', { mono: true, key: true, ph: 'field', aria: 'Field or text' })], () => ({ label: '', value: '' }), c.layout === 'table' ? '+ Add column' : '+ Add value'),
+          'Empty: every value in the data. A value can be a field name, or text such as {{days}} days.'));
+      }
+      refresh();
+    };
+    const chips = h('div', { class: 'chips-ins', style: 'margin:0 0 12px' });
+    const ta = h('textarea', { class: 'in mono', rows: 9, spellcheck: 'false' });
+    ta.value = toolMockFor(id);
+    ta.addEventListener('input', () => { S.mocks['tool:' + id] = ta.value; save(); refresh(); });
+    side.append(h('div', { class: 'f' }, h('label', { text: 'Preview' }), prev), F('Example result (JSON)', ta, 'Only for this preview and the Test tab. Click a field name to insert it.'), chips);
+    d.body.append(h('p', { class: 'hint', style: 'margin:0', text: BACKEND
+      ? 'The card belongs to the tool: every agent that uses ' + id + ' shows it, as soon as you save.'
+      : 'Without a database, the card is kept in this browser for the Test tab.' }), h('div', { class: 'cardgrid' }, form, side));
+    const store = async (card, btn) => {
+      btn.disabled = true;
+      try {
+        const reg = toolReg(id);
+        if (BACKEND) await BACKEND.call('saveToolCard', { id, card });
+        if (reg.id) reg.card = card; else S.mocks['card:' + id] = JSON.stringify(card);
+        S.testStale = true; save(); updateTestNote(); renderProps(); d.close();
+        toast(card ? 'Saved the card for "' + id + '".' : 'Removed the card from "' + id + '".');
+      } catch (e) {
+        btn.disabled = false;
+        toast(/Unknown designer action/.test(e.message) ? 'The FC_DESIGNER package in the database is older than this designer. Run db/09_fc_designer.sql, then save again.'
+          : 'Could not save the card: ' + e.message, 9000);
+      }
+    };
+    if (old) d.foot.append(h('button', { class: 'btn', text: 'Remove card', style: 'margin-right:auto', onclick: (e) => store(null, e.currentTarget) }));
+    d.foot.append(h('button', { class: 'btn', text: 'Cancel', onclick: d.close }),
+      h('button', { class: 'btn primary', text: 'Save card', onclick: (e) => store(build(), e.currentTarget) }));
+    draw();
+  }
+
   function agentEditor(n) {
     const wrap = h('div');
     const cat = aiCat();
@@ -2580,10 +2709,10 @@
       if (cur.length) n[key] = cur; else delete n[key];
     }, { panel: true });
     wrap.append(idList('Tools it may use', cat.tools.slice(), n.tools || [], toggle('tools'),
-      BACKEND ? 'No tools in FC_AI_TOOLS yet.' : 'Tools come from FC_AI_TOOLS when the designer runs inside APEX. Add ids here to test them with mocks.'));
+      BACKEND ? 'No tools in FC_AI_TOOLS yet.' : 'Tools come from FC_AI_TOOLS when the designer runs inside APEX. Add ids here to test them with mocks.', cardLink));
     wrap.append(idList('Skills it may load', cat.skills.map((x) => ({ id: x.id, description: x.description || x.name })), n.skills || [], toggle('skills'),
       BACKEND ? 'No skills in FC_AI_SKILLS yet.' : 'Skills come from FC_AI_SKILLS when the designer runs inside APEX.'));
-    wrap.append(h('p', { class: 'hint', text: 'Built in: ask_user (a question rendered and checked by FlowChat), finish, give_up, and handoff/load_skill when exits/skills are set.' }));
+    wrap.append(h('p', { class: 'hint', text: 'Built in: ask_user (a question rendered and checked by FlowChat), show_card (for tools with a card), finish, give_up, and handoff/load_skill when exits/skills are set.' }));
 
     // connections
     wrap.append(h('h4', { class: 'sub', text: 'Connections' }));
@@ -3102,7 +3231,7 @@
       tools[id] = { description: reg.description || id, type: 'connector', target: 'tool:' + id,
                     write: reg.id ? !!reg.write : S.mocks['toolw:' + id] === '1',
                     pick: reg.id ? reg.type === 'search' : true, title: reg.titleTemplate, subtitle: reg.subtitleTemplate,
-                    card: reg.id ? reg.card : {} };   // a tool not in the registry gets an automatic layout
+                    card: toolCard(id) };
     });
     agentNodes().forEach((n) => (n.skills || []).forEach((id) => {
       const reg = (aiCat().skills || []).find((x) => x.id === id) || {};

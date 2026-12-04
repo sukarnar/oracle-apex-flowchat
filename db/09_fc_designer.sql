@@ -530,6 +530,38 @@ create or replace package body fc_designer as
     return ok(l_res);
   end list_ai;
 
+  -- Card layout of a read-only tool (show_card): {"id", "card": {...} or null}.
+  function save_tool_card (p_in in json_object_t) return clob is
+    l_id     varchar2(100) := jstr(p_in, 'id');
+    l_write  fc_ai_tools.is_write%type;
+    l_method varchar2(20);
+    l_card   json_object_t;
+    l_clob   clob;
+  begin
+    begin
+      select is_write, case when tool_type = 'REST' then upper(nvl(json_value(request, '$.method'), 'GET')) else 'GET' end
+        into l_write, l_method
+        from fc_ai_tools where tool_id = l_id;
+    exception when no_data_found then
+      raise_application_error(-20054, 'Tool "' || l_id || '" is not in FC_AI_TOOLS.');
+    end;
+    if p_in.has('card') and not p_in.get('card').is_null then
+      if not p_in.get('card').is_object then
+        raise_application_error(-20050, 'INVALID: the card must be a JSON object.');
+      end if;
+      if l_write = 'Y' or l_method <> 'GET' then
+        raise_application_error(-20050, 'INVALID: "' || l_id || '" changes data, so it cannot show a card.');
+      end if;
+      l_card := p_in.get_object('card');
+      if nvl(jstr(l_card, 'layout'), 'list') not in ('stats', 'facts', 'list', 'table') then
+        raise_application_error(-20050, 'INVALID: layout must be stats, facts, list or table.');
+      end if;
+      l_clob := l_card.to_clob;
+    end if;
+    update fc_ai_tools set card = l_clob where tool_id = l_id;
+    return ok(null);
+  end save_tool_card;
+
   -- REST endpoints a REST call node may name (no credentials or header values).
   function list_rest return clob is
     l_arr json_array_t := json_array_t();
@@ -615,6 +647,7 @@ create or replace package body fc_designer as
       when 'sampleRows'     then return sample_rows(l_in);
       when 'listConnectors' then return list_connectors;
       when 'listAi'         then return list_ai;
+      when 'saveToolCard'   then return save_tool_card(l_in);
       when 'listRest'       then return list_rest;
       when 'listLovs'       then return list_lovs;
       when 'lovOptions'     then return lov_options(l_in);
