@@ -1062,6 +1062,7 @@ create or replace package body fc_designer as
       l_o.put('maxRows', t.max_rows);
       l_o.put('titleTemplate', t.title_template);
       l_o.put('subtitleTemplate', t.subtitle_template);
+      if t.card is not null then l_o.put('card', json_element_t.parse(t.card)); end if;
       l_o.put('enabled', t.enabled = 'Y');
       l_arr.append(l_o);
     end loop;
@@ -1243,6 +1244,22 @@ create or replace package body fc_designer as
     end if;
   end save_skill;
 
+  -- 1 when the definition exists, else 0.
+  function meta_count (p_kind in varchar2, p_id in varchar2) return pls_integer is
+    l_n pls_integer;
+  begin
+    case p_kind
+      when 'lovs'   then select count(*) into l_n from fc_lovs where lov_id = p_id;
+      when 'tools'  then select count(*) into l_n from fc_ai_tools where tool_id = p_id;
+      when 'skills' then select count(*) into l_n from fc_ai_skills where skill_id = p_id;
+      when 'connectors' then select count(*) into l_n from fc_connectors where connector_id = p_id;
+      when 'endpoints'  then select count(*) into l_n from fc_rest_endpoints where endpoint_id = p_id;
+      when 'providers'  then select count(*) into l_n from fc_ai_providers where provider_id = p_id;
+      else invalid('unknown kind "' || p_kind || '".');
+    end case;
+    return l_n;
+  end meta_count;
+
   -- {"kind": "lovs" | "tools" | "skills" | "connectors" | "endpoints" | "providers", "id", "isNew", "def": {...}}
   function save_meta (p_in in json_object_t) return clob is
     l_kind    varchar2(20)  := jstr(p_in, 'kind');
@@ -1255,15 +1272,7 @@ create or replace package body fc_designer as
     if not p_in.has('def') or not p_in.get('def').is_object then invalid('definition missing.'); end if;
     l_def := p_in.get_object('def');
     l_enabled := case when jbool(l_def, 'enabled') then 'Y' else 'N' end;
-    case l_kind
-      when 'lovs'   then select count(*) into l_n from fc_lovs where lov_id = l_id;
-      when 'tools'  then select count(*) into l_n from fc_ai_tools where tool_id = l_id;
-      when 'skills' then select count(*) into l_n from fc_ai_skills where skill_id = l_id;
-      when 'connectors' then select count(*) into l_n from fc_connectors where connector_id = l_id;
-      when 'endpoints'  then select count(*) into l_n from fc_rest_endpoints where endpoint_id = l_id;
-      when 'providers'  then select count(*) into l_n from fc_ai_providers where provider_id = l_id;
-      else invalid('unknown kind "' || l_kind || '".');
-    end case;
+    l_n := meta_count(l_kind, l_id);
     if jbool(p_in, 'isNew') then
       if l_n > 0 then raise_application_error(-20052, 'EXISTS: "' || l_id || '" already exists.'); end if;
       if not regexp_like(nvl(l_id, '-'), '^[a-z][a-z0-9_]{0,63}$') then
@@ -1302,6 +1311,98 @@ create or replace package body fc_designer as
   end delete_meta;
 
   ------------------------------------------------------------------------------
+  -- packages (designer: Import package; designer/flowchat-package.js builds the request)
+  ------------------------------------------------------------------------------
+  -- {"items": [{"kind", "id", "def"}]} in import order: connections, lists, sources, tools, skills, flows.
+  -- All or nothing: ajax rolls back to its savepoint when any item fails. Flows are saved as drafts.
+  function import_package (p_in in json_object_t) return clob is
+    l_items json_array_t;
+    l_it    json_object_t;
+    l_kind  varchar2(20);
+    l_id    varchar2(200);
+    l_def   json_object_t;
+    l_req   json_object_t;
+    l_resp  json_object_t;
+    l_data  json_object_t;
+    l_clob  clob;
+    l_warns json_array_t;
+    l_o     json_object_t;
+    l_done  json_array_t := json_array_t();
+    l_warn  json_array_t := json_array_t();
+    l_out   json_object_t := json_object_t();
+    l_code  pls_integer;
+    l_msg   varchar2(4000);
+    l_what  varchar2(400);
+  begin
+    if not p_in.has('items') or not p_in.get('items').is_array then invalid('items missing.'); end if;
+    l_items := p_in.get_array('items');
+    for i in 0 .. l_items.get_size - 1 loop
+      l_kind := null;
+      l_id   := null;
+      begin
+        if not l_items.get(i).is_object then invalid('item ' || (i + 1) || ' is not an object.'); end if;
+        l_it   := treat(l_items.get(i) as json_object_t);
+        l_kind := jstr(l_it, 'kind');
+        l_id   := jstr(l_it, 'id');
+        if not l_it.has('def') or not l_it.get('def').is_object then invalid('definition missing.'); end if;
+        l_def := l_it.get_object('def');
+        l_o := json_object_t();
+        l_o.put('kind', l_kind);
+        l_o.put('id', l_id);
+        l_req := json_object_t();
+        if l_kind = 'flows' then
+          if nvl(jstr(l_def, 'flowId'), '-') <> nvl(l_id, '-') then invalid('the flow id does not match.'); end if;
+          l_req.put('definition', l_def);
+          l_req.put('force', true);
+          l_resp := json_object_t.parse(save_version(l_req, false));
+          l_data := l_resp.get_object('data');
+          l_o.put('version', l_data.get_number('version'));
+        elsif l_kind = 'sources' then
+          l_req.put('id', l_id);
+          l_req.put('def', l_def);
+          l_resp  := json_object_t.parse(save_source(l_req));
+          l_data  := l_resp.get_object('data');
+          l_warns := l_data.get_array('warnings');
+          if l_warns is not null then
+            for w in 0 .. l_warns.get_size - 1 loop
+              l_warn.append('Data source "' || l_id || '": ' || l_warns.get_string(w));
+            end loop;
+          end if;
+        else
+          l_req.put('kind', l_kind);
+          l_req.put('id', l_id);
+          l_req.put('def', l_def);
+          l_req.put('isNew', meta_count(l_kind, l_id) = 0);
+          l_clob := save_meta(l_req);
+          if l_kind = 'tools' then   -- the card travels with the tool (save_tool keeps the old one)
+            l_req := json_object_t();
+            l_req.put('id', l_id);
+            if l_def.has('card') and l_def.get('card').is_object then l_req.put('card', l_def.get_object('card')); end if;
+            l_clob := save_tool_card(l_req);
+          end if;
+        end if;
+        l_done.append(l_o);
+      exception when others then
+        l_code := sqlcode;
+        l_msg  := regexp_replace(sqlerrm, '^ORA-[0-9]+: (CONFLICT: |EXISTS: |INVALID: |IN_USE: )?', '');
+        l_what := case l_kind when 'flows' then 'Flow' when 'sources' then 'Data source' when 'lovs' then 'Lookup list'
+                              when 'tools' then 'Agent tool' when 'skills' then 'Agent skill' when 'connectors' then 'Connector'
+                              when 'endpoints' then 'REST API' when 'providers' then 'AI model' else 'Item ' || (i + 1) end
+                  || case when l_id is not null then ' "' || l_id || '"' end || ': ';
+        if l_code between -20999 and -20000 then
+          raise_application_error(l_code, case l_code when -20051 then 'CONFLICT: ' when -20052 then 'EXISTS: '
+                                                      when -20053 then 'IN_USE: ' when -20056 then null else 'INVALID: ' end
+                                          || substr(l_what || l_msg, 1, 1900));
+        end if;
+        raise_application_error(-20050, 'INVALID: ' || substr(l_what || l_msg, 1, 1900));
+      end;
+    end loop;
+    l_out.put('imported', l_done);
+    l_out.put('warnings', l_warn);
+    return ok(l_out);
+  end import_package;
+
+  ------------------------------------------------------------------------------
   function dispatch (p_action in varchar2, p_payload in clob) return clob is
     l_in json_object_t;
   begin
@@ -1331,6 +1432,7 @@ create or replace package body fc_designer as
       when 'previewLov'     then return preview_lov(l_in);
       when 'adminInfo'      then return admin_info;
       when 'testAdmin'      then return test_admin(l_in);
+      when 'importPackage'  then return import_package(l_in);
       else raise_application_error(-20055, 'Unknown designer action "' || p_action || '".');
     end case;
   end dispatch;

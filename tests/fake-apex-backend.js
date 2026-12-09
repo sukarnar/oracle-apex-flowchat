@@ -269,6 +269,39 @@
       if (p.card) t.card = clone(p.card); else delete t.card;
       return null;
     },
+    // All or nothing, like FC_DESIGNER.import_package: on any failure the database is put back.
+    importPackage: function (db, p) {
+      var snap = clone(db), done = [], warnings = [];
+      var what = { flows: 'Flow', sources: 'Data source', lovs: 'Lookup list', tools: 'Agent tool', skills: 'Agent skill',
+                   connectors: 'Connector', endpoints: 'REST API', providers: 'AI model' };
+      FakeApex.lastImport = clone(p);
+      try {
+        (p.items || []).forEach(function (it) {
+          try {
+            var o = { kind: it.kind, id: it.id };
+            if (it.kind === 'flows') {
+              if (it.def.flowId !== it.id) fail('invalid', 'the flow id does not match.');
+              o.version = saveVersion(db, { definition: it.def, force: true }, false).version;
+            } else if (it.kind === 'sources') {
+              handlers.saveSource(db, { id: it.id, def: it.def }).warnings.forEach(function (w) { warnings.push('Data source "' + it.id + '": ' + w); });
+            } else {
+              var exists = metaList(db, it.kind).some(function (x) { return x.id === it.id; });
+              handlers.saveMeta(db, { kind: it.kind, id: it.id, def: it.def, isNew: !exists });
+              if (it.kind === 'tools') handlers.saveToolCard(db, { id: it.id, card: it.def.card || null });
+            }
+            done.push(o);
+          } catch (e) {
+            var err = new Error(what[it.kind] + ' "' + it.id + '": ' + e.message); err.code = e.code === 'forbidden' ? 'forbidden' : e.code === 'in_use' ? 'in_use' : 'invalid';
+            throw err;
+          }
+        });
+      } catch (e) {
+        Object.keys(db).forEach(function (k) { delete db[k]; });
+        Object.assign(db, snap);
+        throw e;
+      }
+      return { imported: done, warnings: warnings };
+    },
     listRest: function (db) { return clone(db.rest || [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); },
     listLovs: function (db) { return clone((db.lovs || []).filter(function (l) { return l.enabled !== false; })); },
     lovOptions: function (db, p) {

@@ -2,7 +2,7 @@
  * FlowChat Designer: visual editor for FlowChat flow definitions.
  * No dependencies. Produces the same JSON the engines run (plus "ui" positions, which engines ignore).
  *
- * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, designer.js.
+ * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, flowchat-package.js, designer.js.
  */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
   function boot() {
 
   // ======================================================================== constants
-  const VERSION = '1.9.0 (Admin tab)';
+  const VERSION = '1.10.0 (packages)';
   const NODE_W = 230;
   const BUILTIN_USER = 'app_user';   // {{app_user}}: the signed-in user, filled in by the server
   const STORE_KEY = 'flowchat-designer:v1';
@@ -53,6 +53,7 @@
     <button type="button" class="tb primary" id="fcd-btnPublish" title="Download a SQL script that publishes this flow to Oracle">Publish SQL</button>
     <button type="button" class="tb" id="fcd-btnSaveDb" title="Save to the database as a draft (not used by conversations yet)" hidden>Save draft</button>
     <button type="button" class="tb primary" id="fcd-btnPublishDb" title="Publish to the database: new conversations use this version" hidden>Publish</button>
+    <button type="button" class="tb" id="fcd-btnPackage" title="Move flows to another environment: export or import a package" hidden>Package…</button>
     <input type="file" id="fcd-fileInput" accept=".json,application/json" hidden>
   </header>
   <div class="main">
@@ -3692,6 +3693,193 @@
     } catch (e) { toast('Could not open: ' + e.message, 6000); }
   }
 
+  // ======================================================================== packages: move flows between environments
+  // designer/flowchat-package.js (window.FlowChatPackage) does the work; this is the dialog.
+  const PKG = window.FlowChatPackage || null;
+  const PKG_STATES = { new: ['New', 'always'], changed: ['Changed', 'sometimes'], same: ['Same', 'never'],
+                       blocked: ['Can\'t import', 'bad'], present: ['Already here', 'never'], missing: ['Missing', 'bad'] };
+  const isAdmin = () => !!adminInfo && adminInfo.access === 'yes';
+
+  function packageDialog(mode) {
+    const m = modal('Move flows between environments', { width: 'min(780px, 94vw)', keep: true });
+    const pane = h('div', { class: 'pkgpane' });
+    let seg = null;
+    const go = (k) => {
+      const next = kindTabs([['export', 'Export a package'], ['import', 'Import a package']], k, go);
+      if (seg) seg.replaceWith(next); else m.body.append(next, pane);
+      seg = next;
+      pane.textContent = '';
+      m.foot.textContent = '';
+      (k === 'import' ? importPane : exportPane)(pane, m);
+    };
+    go(mode || 'export');
+  }
+
+  function pkgCounts(pkg) {
+    return PKG.KINDS.filter((k) => (pkg[k] || []).length)
+      .map((k) => pkg[k].length + ' ' + PKG.label(k, pkg[k].length).toLowerCase()).join(', ');
+  }
+  function setupList(notes) {
+    if (!notes || !notes.length) return null;
+    return h('details', { class: 'f pkgsetup', open: true },
+      h('summary', { text: 'To set up on the target (' + notes.length + ')' }),
+      h('ul', { class: 'steps' }, notes.map((n) => h('li', { text: n.text }))));
+  }
+
+  async function exportPane(pane, m) {
+    pane.append(h('p', { class: 'pdesc', text: 'Tick the flows to move. The package holds them with everything they use: lookup lists, agent tools and skills, data sources' +
+      (isAdmin() ? ', connectors, REST APIs and AI models.' : '. Connectors, REST APIs and AI models are named only (only an admin can export them), so the target must have them.') +
+      ' Secrets are never included: header values stay behind, and Web Credentials are listed by name.' }));
+    const list = h('div', { class: 'flow-list' }, h('p', { class: 'hint', text: 'Loading flows…' }));
+    const sum = h('div', { class: 'pkgsum' });
+    const dl = h('button', { class: 'btn primary', text: 'Download package', disabled: true });
+    pane.append(list, sum);
+    m.foot.append(h('button', { class: 'btn', text: 'Close', onclick: m.close }), dl);
+    let flows, meta, sources;
+    try {
+      [flows, meta, sources] = await Promise.all([BACKEND.call('listFlows'), BACKEND.call('listMeta'), BACKEND.call('listSources')]);
+    } catch (e) { list.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
+    if (!pane.isConnected) return;
+    const openId = S.flow.flowId, inDb = flows.some((f) => f.flowId === openId);
+    const rows = [];
+    if (openId) rows.push({ flowId: openId, name: S.flow.name, current: true,
+      label: 'as in the editor' + (S.db.dirty || !inDb ? ', unsaved changes included' : ''), get: async () => clone(S.flow) });
+    flows.forEach((f) => {
+      if (f.flowId === openId) return;
+      const vs = f.versions || [], v = vs.find((x) => x.status === 'PUBLISHED') || vs[0];
+      if (!v) return;
+      rows.push({ flowId: f.flowId, name: f.name, label: 'v' + v.version + ' (' + String(v.status).toLowerCase() + ')',
+        get: async () => (await BACKEND.call('loadFlow', { flowId: f.flowId, version: v.version })).definition });
+    });
+    const ticked = {}, cache = {};
+    if (openId) ticked[openId] = true;
+    let built = null, seq = 0;
+    const refresh = async () => {
+      const my = ++seq;
+      dl.disabled = true;
+      built = null;
+      const ids = rows.filter((r) => ticked[r.flowId]);
+      if (!ids.length) { sum.replaceChildren(h('p', { class: 'hint', text: 'Tick at least one flow.' })); return; }
+      sum.replaceChildren(h('p', { class: 'hint', text: 'Collecting what the flows use…' }));
+      let defs;
+      try { defs = await Promise.all(ids.map(async (r) => (cache[r.flowId] = cache[r.flowId] || await r.get()))); }
+      catch (e) { if (my === seq) sum.replaceChildren(h('div', { class: 'prob error', text: 'Could not load a flow: ' + e.message })); return; }
+      if (my !== seq || !pane.isConnected) return;
+      built = PKG.build({ flows: defs, meta, sources, admin: isAdmin() });
+      const kids = [h('p', { class: 'pkgline', text: 'The package holds ' + pkgCounts(built.pkg) + '.' })];
+      built.missing.forEach((x) => kids.push(h('div', { class: 'prob warning', text: PKG.label(x.kind, 1) + ' "' + x.id + '" is used by ' +
+        x.usedBy.join(', ') + ' but is not defined here, so it is left out. The target must have it.' })));
+      kids.push(setupList(built.pkg.setup));
+      sum.replaceChildren(...kids.filter(Boolean));
+      dl.disabled = false;
+    };
+    list.replaceChildren(...rows.map((r) => h('label', { class: 'flow-row' + (r.current ? ' current' : '') },
+      h('input', { type: 'checkbox', checked: !!ticked[r.flowId], onchange: (e) => { ticked[r.flowId] = e.target.checked; refresh(); } }),
+      h('div', { class: 'grow' }, h('b', { text: r.name || r.flowId }), h('div', { class: 'hint mono', text: r.flowId + ' · ' + r.label })))));
+    if (!rows.length) list.replaceChildren(h('p', { class: 'hint', text: 'No flows to export yet.' }));
+    dl.onclick = () => {
+      if (!built) return;
+      download(PKG.fileName(built.pkg), JSON.stringify(built.pkg, null, 2), 'application/json');
+      toast('Package downloaded. In the target environment, open Package… and choose Import.');
+    };
+    refresh();
+  }
+
+  async function currentEnv(pkg) {
+    const [meta, sources, flows] = await Promise.all([BACKEND.call('listMeta'), BACKEND.call('listSources'), BACKEND.call('listFlows')]);
+    const here = {}, names = flows.map((f) => f.flowId);
+    await Promise.all((pkg.flows || []).filter((f) => names.indexOf(f.flowId) >= 0).map(async (f) => {
+      here[f.flowId] = (await BACKEND.call('loadFlow', { flowId: f.flowId })).definition;
+    }));
+    let present = {};
+    if (!isAdmin()) {
+      const ids = (l) => (l || []).map((x) => x.id);
+      const [c, r, ai] = await Promise.all([BACKEND.call('listConnectors'), BACKEND.call('listRest').catch(() => []),
+                                            BACKEND.call('listAi').catch(() => ({}))]);
+      present = { connectors: ids(c), endpoints: ids(r), providers: ids(ai && ai.providers) };
+    }
+    return { meta, sources, flows: here, admin: isAdmin(), present };
+  }
+
+  function importPane(pane, m) {
+    const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Package file' });
+    const out = h('div', { class: 'pkgout' });
+    const btn = h('button', { class: 'btn primary', text: 'Import', disabled: true });
+    pane.append(h('p', { class: 'pdesc', text: 'Choose a package file (.fcpkg.json). Nothing changes until you click Import: first you see what is new, changed or already the same here. ' +
+      'Flows are saved as drafts, so what runs now keeps running until you publish.' }), h('div', { class: 'rowx' }, file), out);
+    m.foot.append(h('button', { class: 'btn', text: 'Close', onclick: m.close }), btn);
+    file.onchange = async () => {
+      const f = file.files[0];
+      if (!f) return;
+      btn.disabled = true;
+      btn.onclick = null;
+      out.replaceChildren(h('p', { class: 'hint', text: 'Comparing with this environment…' }));
+      let pkg, cur;
+      try { pkg = PKG.read(await f.text()); }
+      catch (e) { out.replaceChildren(h('div', { class: 'prob error', text: e.message })); return; }
+      try { cur = await currentEnv(pkg); }
+      catch (e) { out.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
+      if (pane.isConnected) showPlan(pkg, PKG.compare(pkg, cur), out, btn, m);
+    };
+  }
+
+  function showPlan(pkg, items, out, btn, m) {
+    const selected = {};
+    items.filter(PKG.importable).forEach((i) => { selected[i.kind + ':' + i.id] = true; });
+    const probs = h('div', { class: 'pkgprobs' });
+    const update = () => {
+      const p = PKG.problems(pkg, items, selected), n = Object.keys(selected).filter((k) => selected[k]).length;
+      probs.replaceChildren(...p.map((x) => h('div', { class: 'prob ' + x.level, text: x.text })));
+      btn.disabled = !n || p.some((x) => x.level === 'error');
+      btn.textContent = n ? 'Import ' + n + ' item' + (n === 1 ? '' : 's') : 'Import';
+    };
+    const when = pkg.exportedAt && !isNaN(Date.parse(pkg.exportedAt)) ? new Date(pkg.exportedAt).toLocaleString() : 'an unknown date';
+    const kids = [h('p', { class: 'pkgline', text: 'Exported ' + when + ': ' + (pkgCounts(pkg) || 'nothing') + '.' })];
+    if (!items.some(PKG.importable)) kids.push(h('div', { class: 'prob warning', text: 'Nothing to import: everything in the package is already here, or can\'t be imported.' }));
+    PKG.KINDS.forEach((kind) => {
+      const mine = items.filter((i) => i.kind === kind);
+      if (!mine.length) return;
+      kids.push(h('div', { class: 'pkgkind', text: PKG.label(kind, mine.length) }));
+      mine.forEach((i) => {
+        const key = i.kind + ':' + i.id, st = PKG_STATES[i.state] || [i.state, 'never'];
+        const box = h('input', { type: 'checkbox', checked: !!selected[key], disabled: !PKG.importable(i),
+          'aria-label': 'Import ' + PKG.label(kind, 1).toLowerCase() + ' ' + i.id,
+          onchange: (e) => { selected[key] = e.target.checked; update(); } });
+        const detail = ((i.changes.length ? 'Changes: ' + i.changes.join(', ') + '. ' : '') + (i.note || '')).trim();
+        kids.push(h('label', { class: 'pkgrow' }, box, h('span', { class: 'mono grow', text: i.id }),
+          h('span', { class: 'pill ' + st[1], text: st[0] }), detail ? h('span', { class: 'hint', text: detail }) : null));
+      });
+    });
+    kids.push(probs, setupList(pkg.setup));
+    out.replaceChildren(...kids.filter(Boolean));
+    update();
+    btn.onclick = async () => {
+      const req = PKG.request(pkg, items, selected);
+      btn.disabled = true;
+      btn.textContent = 'Importing…';
+      let r;
+      try { r = await BACKEND.call('importPackage', req); }
+      catch (e) {
+        out.prepend(h('div', { class: 'prob error', text: 'Nothing was imported. ' + metaError(e) }));
+        update();
+        return;
+      }
+      const flowsDone = (r.imported || []).filter((x) => x.kind === 'flows');
+      const res = [h('div', { class: 'prob ok', text: 'Imported ' + (r.imported || []).length + ' item(s).' +
+        (flowsDone.length ? ' Flows are saved as drafts: open each one, check it and publish.' : '') })];
+      (r.warnings || []).forEach((w) => res.push(h('div', { class: 'prob warning', text: w })));
+      if (flowsDone.length) res.push(h('div', { class: 'rowx' }, flowsDone.map((x) =>
+        h('button', { class: 'btn', text: 'Open ' + x.id + ' v' + x.version, onclick: () => openFromDb(x.id, x.version, m) }))));
+      res.push(setupList(pkg.setup));
+      out.replaceChildren(...res.filter(Boolean));
+      btn.textContent = 'Imported';
+      btn.disabled = true;
+      btn.onclick = null;
+      loadDbMeta();
+      if (flowsDone.some((x) => x.id === S.db.flowId)) toast('The flow open in the editor was imported as a new draft. Open it to see the imported version.', 7000);
+    };
+  }
+
   // ---- data sources & connectors from the database
   function sourceSig(src) {
     return JSON.stringify({
@@ -4507,6 +4695,7 @@
       $('btnOpen').title = 'Open a flow from the database (or a file)';
       $('btnSaveDb').onclick = () => saveToDb(false);
       $('btnPublishDb').onclick = () => saveToDb(true);
+      if (PKG) { $('btnPackage').hidden = false; $('btnPackage').onclick = () => packageDialog('export'); }
     }
     $('fileInput').onchange = (e) => {
       const file = e.target.files[0];

@@ -187,13 +187,14 @@ end;
 **Without the plugin** (a Static Content region and a page process):
 
 1. **Static Application Files:** upload `widget/flowchat-engine.js`, `widget/flowchat.js`,
-   `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
+   `designer/flowchat-package.js`, `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
    and `flows/update_application.json` too, so the Samples menu works.
 2. **Page > CSS > File URLs:** `#APP_FILES#designer.css`
 3. **Page > JavaScript > File URLs**, in this order:
    ```
    #APP_FILES#flowchat-engine.js
    #APP_FILES#flowchat.js
+   #APP_FILES#flowchat-package.js
    #APP_FILES#designer.js
    ```
 4. **A page-level Ajax Callback process** named `FC_DESIGNER` with the PL/SQL `fc_designer.ajax;`
@@ -253,7 +254,23 @@ With `data-backend="apex"` the designer works directly against the database:
 - **Checklist:** also warns when a flow uses a data source that isn't saved in the database
   (an error, which blocks publishing) or has unsaved changes, or a connector that isn't registered
   in `FC_CONNECTORS`.
-- **SQL** still downloads a publish script, for example to move a flow to another environment.
+- **Package…** moves flows between environments (development, test, production):
+  - **Export a package:** tick one or more flows. The open flow is exported as it is in the editor, the
+    others as their published version (or latest draft). The `.fcpkg.json` file also holds everything they use:
+    lookup lists, agent tools (with their cards) and skills, data sources and, for Admin tab users,
+    connectors, REST APIs and AI models. Other users' packages only name those three, and the target must have them.
+  - **No secrets:** header values stay behind (only their names travel). Web Credentials are referred to by
+    static id. The package lists what the target must set up: credentials, header values, wallets, network ACLs,
+    PL/SQL functions and tables.
+  - **Import a package:** choose the file and see, item by item, whether it is new, changed (with which
+    settings), the same, or can't be imported here. Untick what you don't want, then click **Import**.
+  - The import is all or nothing: if any item fails, nothing changes. Flows are saved as **drafts**, so what
+    runs now keeps running until you open the imported draft, check it and publish.
+  - PL/SQL lookup lists and PL/SQL data sources can't be created from the designer: create them with SQL on the
+    target. Connectors, REST APIs and AI models can be imported only by Admin tab users.
+  - The logic is in `designer/flowchat-package.js` (tested by `tests/package.test.js`); the server side is
+    `import_package` in `FC_DESIGNER` (`importPackage` action).
+- **SQL** still downloads a publish script for one flow (for environments without the designer).
 
 How the designer stays out of APEX's way:
 - **No page submits:** APEX wraps the page in one `<form>`, so every designer button is
@@ -1795,10 +1812,10 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 
 ## Status and known limits
 
-- The JavaScript engine and widget are tested: 197 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
+- The JavaScript engine and widget are tested: 212 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
   `tests/update.test.js`, `tests/verify.test.js`, `tests/lov.test.js`, `tests/mine.test.js`,
   `tests/appuser.test.js`, `tests/phase-e.test.js`, `tests/set.test.js`, `tests/menu.test.js`,
-  `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`), plus manual end-to-end runs of the demos.
+  `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`, `tests/package.test.js`), plus manual end-to-end runs of the demos.
 - **Confirmed in APEX 23.x** (reported from a real install, December 2026):
   - Both region plugins (FlowChat Designer and FlowChat Chat) import and work.
   - The Agent node runs against real AI models.
@@ -1806,6 +1823,9 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
   - The designer's Admin tab (connectors, REST APIs, AI models, with their tests) works.
   - The Windows client runs flows through `FC_AUTOMATE`'s ORDS endpoints, including the list of flows.
   - Every FlowChat package compiles, including the parts listed below that haven't been run yet.
+- **Not compiled yet:** packages on the server (`import_package` and `meta_count` in `FC_DESIGNER`, and the
+  tool card added to `listMeta`). Recompile `db/09_fc_designer.sql`. The designer side is tested against
+  `tests/fake-apex-backend.js`.
 - **Compiled, but not yet confirmed in use:** agent cards (`show_card`, `FC_AI_TOOLS.CARD`) and formatted
   agent text; REST tools (agent tools of type REST); the designer's editors for lookup lists, agent tools,
   skills and cards; hidden answers; database-error handling in Save changes and Bulk update (not yet

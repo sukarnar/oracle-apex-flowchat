@@ -18,10 +18,11 @@ const VERSION = '1.1.0';
 const DESIGNER = {
   out: 'apex/region_type_plugin_com_flowchat_designer.sql',
   name: 'COM.FLOWCHAT.DESIGNER', display: 'FlowChat Designer', idBase: 481516234200000,
-  css: ['designer.css'], js: ['flowchat-engine.js', 'flowchat.js', 'designer.js'],
+  css: ['designer.css'], js: ['flowchat-engine.js', 'flowchat.js', 'flowchat-package.js', 'designer.js'],
   files: [
     ['widget/flowchat-engine.js', 'flowchat-engine.js', 'text/javascript'],
     ['widget/flowchat.js', 'flowchat.js', 'text/javascript'],
+    ['designer/flowchat-package.js', 'flowchat-package.js', 'text/javascript'],
     ['designer/designer.js', 'designer.js', 'text/javascript'],
     ['designer/designer.css', 'designer.css', 'text/css'],
     ['flows/loan_application.json', 'loan_application.json', 'application/json'],
