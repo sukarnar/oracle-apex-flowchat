@@ -651,9 +651,9 @@ create or replace package body fc_designer as
   -- Admin tab: connectors, REST APIs and AI models. They decide where data goes and with which credential,
   -- so they need the admin authorization scheme. Credentials stay in APEX; header values are never sent back.
   ------------------------------------------------------------------------------
-  procedure check_admin is
+  procedure check_admin (p_msg in varchar2 default 'You are not allowed to change connections.') is
   begin
-    if g_admin <> 'yes' then raise_application_error(-20056, 'You are not allowed to change connections.'); end if;
+    if g_admin <> 'yes' then raise_application_error(-20056, p_msg); end if;
   end check_admin;
 
   function is_admin_kind (p_kind in varchar2) return boolean is
@@ -1403,6 +1403,155 @@ create or replace package body fc_designer as
   end import_package;
 
   ------------------------------------------------------------------------------
+  -- activity: statistics (any designer user: counts only) and conversations (Admin tab users: transcripts)
+  ------------------------------------------------------------------------------
+  function iso (p_ts in timestamp with time zone) return varchar2 is
+  begin
+    return to_char(sys_extract_utc(p_ts), 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+  end iso;
+
+  function days_back (p_in in json_object_t) return timestamp with time zone is
+    l_days number := nvl(to_number(jstr(p_in, 'days') default null on conversion error), 30);
+  begin
+    return systimestamp - numtodsinterval(least(greatest(l_days, 1), 366), 'DAY');
+  end days_back;
+
+  -- {"flowId", "days"} -> {"now", "from", "capped", "sessions": [{id, v, status, c, u, node, usage}],
+  --                         "nodes": [{node, sessions, answers, medSecs}]}   (designer/flowchat-stats.js)
+  -- No user names and no answers: only steps, times and agent usage.
+  function flow_stats (p_in in json_object_t) return clob is
+    l_flow  fc_flows.flow_id%type := jstr(p_in, 'flowId');
+    l_from  timestamp with time zone := days_back(p_in);
+    l_out   json_object_t := json_object_t();
+    l_arr   json_array_t := json_array_t();
+    l_o     json_object_t;
+    l_n     pls_integer := 0;
+  begin
+    if l_flow is null then invalid('flowId missing.'); end if;
+    for s in (select session_id, version, status, created_at, updated_at,
+                     json_value(state, '$.current' returning varchar2(200) null on error) cur,
+                     json_query(state, '$.usage' returning clob null on error) usage
+                from fc_sessions
+               where flow_id = l_flow and created_at >= l_from
+               order by created_at desc
+               fetch first 5001 rows only) loop
+      l_n := l_n + 1;
+      if l_n > 5000 then l_out.put('capped', true); exit; end if;
+      l_o := json_object_t();
+      l_o.put('id', s.session_id);
+      l_o.put('v', s.version);
+      l_o.put('status', s.status);
+      l_o.put('c', iso(s.created_at));
+      l_o.put('u', iso(s.updated_at));
+      if s.cur is not null then l_o.put('node', s.cur); end if;
+      if s.usage is not null then l_o.put('usage', json_object_t.parse(s.usage)); end if;
+      l_arr.append(l_o);
+    end loop;
+    l_out.put('sessions', l_arr);
+    l_arr := json_array_t();
+    -- Per step: conversations that reached it, answers given there, and the median time from the
+    -- question (the OUT before) to the answer (the IN).
+    for n in (select node_id, count(distinct session_id) sessions,
+                     count(case when direction = 'IN' then 1 end) answers,
+                     median(case when direction = 'IN' then secs end) med
+                from (select e.session_id, e.node_id, e.direction,
+                             (cast(e.created_at as date)
+                              - cast(lag(e.created_at) over (partition by e.session_id order by e.event_id) as date)) * 86400 secs
+                        from fc_events e join fc_sessions s on s.session_id = e.session_id
+                       where s.flow_id = l_flow and s.created_at >= l_from and e.direction in ('IN', 'OUT'))
+               where node_id is not null
+               group by node_id) loop
+      l_o := json_object_t();
+      l_o.put('node', n.node_id);
+      l_o.put('sessions', n.sessions);
+      l_o.put('answers', n.answers);
+      if n.med is not null then l_o.put('medSecs', round(n.med)); end if;
+      l_arr.append(l_o);
+    end loop;
+    l_out.put('nodes', l_arr);
+    l_out.put('now', iso(systimestamp));
+    l_out.put('from', iso(l_from));
+    return ok(l_out);
+  end flow_stats;
+
+  -- {"flowId", "outcome": completed|failed|abandoned|active, "user", "days"} -> newest 200 conversations.
+  -- Admin tab users only: user names and transcripts are personal data.
+  function list_conversations (p_in in json_object_t) return clob is
+    l_flow  fc_flows.flow_id%type := jstr(p_in, 'flowId');
+    l_outc  varchar2(20)  := jstr(p_in, 'outcome');
+    l_user  varchar2(255) := upper(trim(jstr(p_in, 'user')));
+    l_from  timestamp with time zone := days_back(p_in);
+    l_arr   json_array_t := json_array_t();
+    l_o     json_object_t;
+  begin
+    check_admin('Only Admin tab users can see conversations: they hold personal data.');
+    for s in (select * from (
+                select session_id, flow_id, version, app_user, created_at, updated_at,
+                       json_value(state, '$.current' returning varchar2(200) null on error) cur,
+                       case when status = 'completed' then 'completed' when status = 'failed' then 'failed'
+                            when updated_at < systimestamp - interval '30' minute then 'abandoned' else 'active' end outcome,
+                       (select count(*) from fc_events e where e.session_id = x.session_id and e.direction = 'IN') turns
+                  from fc_sessions x
+                 where (l_flow is null or flow_id = l_flow) and created_at >= l_from
+                   and (l_user is null or upper(app_user) like '%' || l_user || '%'))
+               where l_outc is null or outcome = l_outc
+               order by created_at desc
+               fetch first 200 rows only) loop
+      l_o := json_object_t();
+      l_o.put('id', s.session_id);
+      l_o.put('flowId', s.flow_id);
+      l_o.put('version', s.version);
+      l_o.put('user', s.app_user);
+      l_o.put('outcome', s.outcome);
+      l_o.put('started', iso(s.created_at));
+      l_o.put('updated', iso(s.updated_at));
+      l_o.put('node', s.cur);
+      l_o.put('turns', s.turns);
+      l_arr.append(l_o);
+    end loop;
+    return ok(l_arr);
+  end list_conversations;
+
+  -- {"sessionId"} -> {"session": {...}, "events": [{dir, node, at, data}]} (the first 2000 events).
+  -- Payloads are as FC_ENGINE logged them: hidden answers and PII fields are already masked.
+  function load_conversation (p_in in json_object_t) return clob is
+    l_sid  fc_sessions.session_id%type := jstr(p_in, 'sessionId');
+    l_out  json_object_t := json_object_t();
+    l_s    json_object_t := json_object_t();
+    l_arr  json_array_t := json_array_t();
+    l_o    json_object_t;
+    l_found boolean := false;
+  begin
+    check_admin('Only Admin tab users can see conversations: they hold personal data.');
+    for s in (select session_id, flow_id, version, status, app_user, created_at, updated_at,
+                     case when status = 'completed' then 'completed' when status = 'failed' then 'failed'
+                          when updated_at < systimestamp - interval '30' minute then 'abandoned' else 'active' end outcome
+                from fc_sessions where session_id = l_sid) loop
+      l_found := true;
+      l_s.put('id', s.session_id);
+      l_s.put('flowId', s.flow_id);
+      l_s.put('version', s.version);
+      l_s.put('user', s.app_user);
+      l_s.put('outcome', s.outcome);
+      l_s.put('started', iso(s.created_at));
+      l_s.put('updated', iso(s.updated_at));
+    end loop;
+    if not l_found then raise_application_error(-20054, 'Conversation "' || l_sid || '" was not found (it may have been purged).'); end if;
+    for e in (select direction, node_id, created_at, payload from fc_events
+               where session_id = l_sid order by event_id fetch first 2000 rows only) loop
+      l_o := json_object_t();
+      l_o.put('dir', e.direction);
+      if e.node_id is not null then l_o.put('node', e.node_id); end if;
+      l_o.put('at', iso(e.created_at));
+      if e.payload is not null then l_o.put('data', json_element_t.parse(e.payload)); end if;
+      l_arr.append(l_o);
+    end loop;
+    l_out.put('session', l_s);
+    l_out.put('events', l_arr);
+    return ok(l_out);
+  end load_conversation;
+
+  ------------------------------------------------------------------------------
   function dispatch (p_action in varchar2, p_payload in clob) return clob is
     l_in json_object_t;
   begin
@@ -1433,6 +1582,9 @@ create or replace package body fc_designer as
       when 'adminInfo'      then return admin_info;
       when 'testAdmin'      then return test_admin(l_in);
       when 'importPackage'  then return import_package(l_in);
+      when 'flowStats'      then return flow_stats(l_in);
+      when 'listConversations' then return list_conversations(l_in);
+      when 'loadConversation'  then return load_conversation(l_in);
       else raise_application_error(-20055, 'Unknown designer action "' || p_action || '".');
     end case;
   end dispatch;

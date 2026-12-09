@@ -1316,6 +1316,11 @@
         else if (j && isFilled(j.reply)) out.text = cleanText(String(j.reply)).trim();
         else out.text = cleanText(out.text).trim();   // parsed first: a curly quote inside the JSON must not break it
       }
+      // usage per agent node, kept in the session state for the designer's stats (FC_ENGINE.ag_usage)
+      var use = ctx.st.usage = ctx.st.usage || {}, u = use[node.id] = use[node.id] || { calls: 0, ms: 0, tools: 0, in: 0, out: 0 };
+      var tok = res.usage || {};
+      u.calls++; u.ms += Date.now() - t0; u.tools += out.calls.length;
+      u.in += Number(tok.prompt_tokens) || 0; u.out += Number(tok.completion_tokens) || 0;
       dbg(ctx, { event: 'agent', node: node.id, step: a.steps, ms: Date.now() - t0, reply: out.text || undefined,
                  calls: out.calls.map(function (c) { return { tool: c.name, args: c.args }; }) });
       return out;

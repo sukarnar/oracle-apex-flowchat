@@ -2966,6 +2966,25 @@ create or replace package body fc_engine as
   end ag_append;
 
   -- One model call. Appends the assistant message to the history; returns {text, calls:[{id, name, args}]}.
+  -- Agent usage per node, kept in the session state ("usage") for the designer's stats: model calls,
+  -- milliseconds, tool calls and tokens (from the provider's "usage", when it sends one).
+  procedure ag_usage (c in out nocopy t_ctx, p_node in varchar2, p_root in json_object_t, p_ms in number, p_tools in pls_integer) is
+    l_all json_object_t := obj(c.state, 'usage');
+    l_u   json_object_t;
+    l_tk  json_object_t := obj(p_root, 'usage');
+  begin
+    if l_all is null then l_all := json_object_t(); end if;
+    l_u := obj(l_all, p_node);
+    if l_u is null then l_u := json_object_t(); end if;
+    l_u.put('calls', nvl(to_num(str(l_u, 'calls')), 0) + 1);
+    l_u.put('ms', nvl(to_num(str(l_u, 'ms')), 0) + nvl(p_ms, 0));
+    l_u.put('tools', nvl(to_num(str(l_u, 'tools')), 0) + nvl(p_tools, 0));
+    l_u.put('in', nvl(to_num(str(l_u, 'in')), 0) + nvl(to_num(str(l_tk, 'prompt_tokens')), 0));
+    l_u.put('out', nvl(to_num(str(l_u, 'out')), 0) + nvl(to_num(str(l_tk, 'completion_tokens')), 0));
+    l_all.put(p_node, l_u);
+    c.state.put('usage', l_all);
+  end ag_usage;
+
   function ag_model (c in out nocopy t_ctx, p_node in json_object_t, p_a in out nocopy json_object_t) return json_object_t is
     l_p     fc_ai_providers%rowtype := ag_provider(str(p_node, 'provider'));
     l_mode  varchar2(10) := str(p_a, 'mode');
@@ -2996,6 +3015,7 @@ create or replace package body fc_engine as
     l_ev    json_object_t;
     l_t0    timestamp := systimestamp;
     l_d     interval day to second;
+    l_root  json_object_t;
   begin
     l_body.put('model', l_p.model);
     l_body.put('messages', arr(p_a, 'messages'));
@@ -3039,7 +3059,8 @@ create or replace package body fc_engine as
       raise_application_error(-20032, 'AI provider "' || str(p_node, 'provider') || '" returned HTTP '
         || apex_web_service.g_status_code || ': ' || dbms_lob.substr(l_resp, 300, 1));
     end if;
-    l_m := treat(json_object_t.parse(l_resp).get_array('choices').get(0) as json_object_t).get_object('message');
+    l_root := json_object_t.parse(l_resp);
+    l_m := treat(l_root.get_array('choices').get(0) as json_object_t).get_object('message');
     -- native: plain text, cleaned now; json mode: a JSON reply, cleaned so it still parses (its text is cleaned after)
     if l_m.has('content') and l_m.get('content').is_string then
       l_text := trim(dbms_lob.substr(ag_clean(to_nclob(l_m.get_clob('content')),
@@ -3109,6 +3130,8 @@ create or replace package body fc_engine as
       end if;
     end if;
     ag_append(p_a, l_am);
+    l_d := systimestamp - l_t0;
+    ag_usage(c, str(p_node, 'id'), l_root, round((extract(minute from l_d) * 60 + extract(second from l_d)) * 1000), l_calls.get_size);
 
     if dbg_enabled(c) then
       l_d  := systimestamp - l_t0;

@@ -187,7 +187,7 @@ end;
 **Without the plugin** (a Static Content region and a page process):
 
 1. **Static Application Files:** upload `widget/flowchat-engine.js`, `widget/flowchat.js`,
-   `designer/flowchat-package.js`, `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
+   `designer/flowchat-package.js`, `designer/flowchat-stats.js`, `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
    and `flows/update_application.json` too, so the Samples menu works.
 2. **Page > CSS > File URLs:** `#APP_FILES#designer.css`
 3. **Page > JavaScript > File URLs**, in this order:
@@ -195,6 +195,7 @@ end;
    #APP_FILES#flowchat-engine.js
    #APP_FILES#flowchat.js
    #APP_FILES#flowchat-package.js
+   #APP_FILES#flowchat-stats.js
    #APP_FILES#designer.js
    ```
 4. **A page-level Ajax Callback process** named `FC_DESIGNER` with the PL/SQL `fc_designer.ajax;`
@@ -254,6 +255,20 @@ With `data-backend="apex"` the designer works directly against the database:
 - **Checklist:** also warns when a flow uses a data source that isn't saved in the database
   (an error, which blocks publishing) or has unsaved changes, or a connector that isn't registered
   in `FC_CONNECTORS`.
+- **Activity tab:** how conversations of the open flow went (all versions, last 7 to 365 days):
+  - Conversations, completion rate (of the conversations that are over), median time to complete, and how many
+    stopped. An unfinished conversation idle for 30 minutes counts as stopped.
+  - **Where people stop:** the steps unfinished or failed conversations ended at. **Slowest questions:** the
+    median time people took to answer, and questions answered more than once per conversation (corrections, retries).
+    Click a row to find the step on the canvas; **Show on canvas** puts "reached" and "stopped" counts on each step.
+  - **Agents:** model calls, time per call, tool calls and tokens per agent step. FC_ENGINE keeps these in each
+    conversation's state from this version on; tokens appear when the model provider reports `usage`.
+  - Statistics show no names or answers, so every designer user sees them. **Browse conversations…** lists single
+    conversations (user, outcome, last step) and shows a transcript; that is for Admin tab users only, because
+    transcripts hold personal data. Answers hidden or marked PII were already masked when they were logged.
+  - Sources: `FC_SESSIONS` and `FC_EVENTS` (no new tables). Large periods count only the newest 5,000 conversations.
+    `designer/flowchat-stats.js` computes the figures (tested by `tests/stats.test.js`); the server actions are
+    `flowStats`, `listConversations` and `loadConversation` in `FC_DESIGNER`.
 - **Package…** moves flows between environments (development, test, production):
   - **Export a package:** tick one or more flows. The open flow is exported as it is in the editor, the
     others as their published version (or latest draft). The `.fcpkg.json` file also holds everything they use:
@@ -1812,10 +1827,10 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 
 ## Status and known limits
 
-- The JavaScript engine and widget are tested: 212 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
+- The JavaScript engine and widget are tested: 220 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
   `tests/update.test.js`, `tests/verify.test.js`, `tests/lov.test.js`, `tests/mine.test.js`,
   `tests/appuser.test.js`, `tests/phase-e.test.js`, `tests/set.test.js`, `tests/menu.test.js`,
-  `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`, `tests/package.test.js`), plus manual end-to-end runs of the demos.
+  `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`, `tests/package.test.js`, `tests/stats.test.js`), plus manual end-to-end runs of the demos.
 - **Confirmed in APEX 23.x** (reported from a real install, December 2026):
   - Both region plugins (FlowChat Designer and FlowChat Chat) import and work.
   - The Agent node runs against real AI models.
@@ -1823,9 +1838,10 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
   - The designer's Admin tab (connectors, REST APIs, AI models, with their tests) works.
   - The Windows client runs flows through `FC_AUTOMATE`'s ORDS endpoints, including the list of flows.
   - Every FlowChat package compiles, including the parts listed below that haven't been run yet.
-- **Not compiled yet:** packages on the server (`import_package` and `meta_count` in `FC_DESIGNER`, and the
-  tool card added to `listMeta`). Recompile `db/09_fc_designer.sql`. The designer side is tested against
-  `tests/fake-apex-backend.js`.
+- **Not compiled yet:** packages and activity on the server (`import_package`, `meta_count`, `flow_stats`,
+  `list_conversations` and `load_conversation` in `FC_DESIGNER`, and the tool card added to `listMeta`), and agent
+  usage in `FC_ENGINE` (`ag_usage`). Recompile `db/09_fc_designer.sql` and `db/04_fc_engine.pkb`. The designer side is
+  tested against `tests/fake-apex-backend.js`.
 - **Compiled, but not yet confirmed in use:** agent cards (`show_card`, `FC_AI_TOOLS.CARD`) and formatted
   agent text; REST tools (agent tools of type REST); the designer's editors for lookup lists, agent tools,
   skills and cards; hidden answers; database-error handling in Save changes and Bulk update (not yet

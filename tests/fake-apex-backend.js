@@ -149,6 +149,54 @@
     return out;
   }
 
+  // ---- Activity: sample conversations for loan_application (deterministic), like FC_SESSIONS + FC_EVENTS
+  function activity(db) {
+    if (db.activity) return db.activity;
+    var seed = 7;
+    var rnd = function () { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    var def = db.flows.loan_application && db.flows.loan_application.versions[0].definition;
+    var prompt = function (id) { var n = def && def.nodes.find(function (x) { return x.id === id; }); return (n && (n.prompt || n.text)) || id; };
+    var path = ['ask_email', 'ask_name', 'ask_amount', 'ask_purpose', 'ask_country', 'ask_branch', 'ask_income', 'ask_start', 'ask_contact', 'ask_phone', 'review'];
+    var wait = { ask_email: 14, ask_name: 9, ask_amount: 22, ask_purpose: 8, ask_country: 6, ask_branch: 11, ask_income: 75, ask_start: 18, ask_contact: 5, ask_phone: 16, review: 30 };
+    var answers = { ask_email: 'jane.doe@example.com', ask_name: 'Jane Doe', ask_amount: 250000, ask_purpose: 'CAR', ask_country: 'GB',
+                    ask_branch: 'LDN1', ask_income: '[redacted]', ask_start: '2027-01-15', ask_contact: 'Y', ask_phone: '[redacted]', review: 'confirm' };
+    var users = ['JSMITH', 'APATEL', 'MGARCIA', 'LCHEN', 'OKOWALSKI', 'NOBODY'];
+    var now = Date.now(), sessions = [];
+    for (var i = 0; i < 64; i++) {
+      var start = now - Math.floor(rnd() * 14 * 86400000) - 3600000, r = rnd(), stopAt = null, status = 'completed';
+      if (i < 2) { start = now - Math.floor(rnd() * 8 * 60000); status = 'in_progress'; stopAt = path[2 + i]; }   // active now
+      else if (r < 0.06) status = 'failed';
+      else if (r < 0.30) { status = 'in_progress'; var q = rnd(); stopAt = q < 0.45 ? 'ask_income' : q < 0.65 ? 'ask_amount' : q < 0.8 ? 'review' : 'ask_email'; }
+      var t = start, ev = [{ dir: 'IN', at: t, data: { page: 'Loan application' } }], cur = null;
+      var big = rnd() < 0.6;
+      for (var p = 0; p < path.length; p++) {
+        var n = path[p];
+        if (n === 'ask_income' && !big) continue;
+        if (n === 'ask_phone' && rnd() < 0.5) continue;
+        t += 400;
+        ev.push({ dir: 'OUT', node: n, at: t, data: { messages: [{ text: prompt(n) }] } });
+        cur = n;
+        if (n === stopAt) break;
+        t += Math.round(wait[n] * 1000 * (0.4 + rnd() * 1.4));
+        ev.push({ dir: 'IN', node: n, at: t, data: { value: answers[n] } });
+      }
+      if (status === 'completed') { t += 600; ev.push({ dir: 'OUT', node: 'done', at: t, data: { messages: [{ text: 'Thank you! Your application LN-0' + (1100 + i) + ' was received.' }] } }); cur = 'done'; }
+      if (status === 'failed') { cur = 'submit_app'; t += 900; ev.push({ dir: 'OUT', node: 'submit_app', at: t, data: { error: 'ORA-20001: Credit check service is not available.' } }); }
+      var iso = function (x) { return new Date(x).toISOString().replace(/\.\d{3}Z$/, 'Z'); };
+      sessions.push({ id: 'S' + (100000 + i * 7919).toString(16).toUpperCase(), flowId: 'loan_application', v: 1, status: status,
+                      user: users[Math.floor(rnd() * users.length)], c: iso(start), u: iso(t), node: cur,
+                      events: ev.map(function (e) { return { dir: e.dir, node: e.node, at: iso(e.at), data: e.data }; }) });
+    }
+    sessions.sort(function (a, b) { return a.c < b.c ? 1 : -1; });
+    db.activity = { sessions: sessions };
+    return db.activity;
+  }
+  function since(p) { return Date.now() - Math.min(Math.max(Number(p.days) || 30, 1), 366) * 86400000; }
+  function outcomeOf(s) {
+    return s.status !== 'in_progress' ? s.status : Date.now() - Date.parse(s.u) > 30 * 60000 ? 'abandoned' : 'active';
+  }
+  function checkHistory() { if (FakeApex.admin !== 'yes') fail('forbidden', 'Only Admin tab users can see conversations: they hold personal data.'); }
+
   var handlers = {
     listFlows: function (db) {
       return Object.keys(db.flows).sort().map(function (id) {
@@ -301,6 +349,48 @@
         throw e;
       }
       return { imported: done, warnings: warnings };
+    },
+    flowStats: function (db, p) {
+      if (!p.flowId) fail('invalid', 'flowId missing.');
+      var from = since(p), rows = activity(db).sessions.filter(function (s) { return s.flowId === p.flowId && Date.parse(s.c) >= from; });
+      var per = {};
+      rows.forEach(function (s) {
+        var prev = null;
+        s.events.forEach(function (e) {
+          if (e.node) {
+            var n = per[e.node] = per[e.node] || { node: e.node, ids: {}, answers: 0, secs: [] };
+            n.ids[s.id] = true;
+            if (e.dir === 'IN') { n.answers++; if (prev) n.secs.push((Date.parse(e.at) - Date.parse(prev.at)) / 1000); }
+          }
+          prev = e;
+        });
+      });
+      return { now: new Date().toISOString(), from: new Date(from).toISOString(),
+        sessions: rows.map(function (s) { var o = { id: s.id, v: s.v, status: s.status, c: s.c, u: s.u, node: s.node }; if (s.usage) o.usage = clone(s.usage); return o; }),
+        nodes: Object.keys(per).map(function (k) {
+          var n = per[k], sorted = n.secs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(sorted.length / 2);
+          var o = { node: k, sessions: Object.keys(n.ids).length, answers: n.answers };
+          if (sorted.length) o.medSecs = Math.round(sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2);
+          return o;
+        }) };
+    },
+    listConversations: function (db, p) {
+      checkHistory();
+      var from = since(p), u = String(p.user || '').trim().toUpperCase();
+      return activity(db).sessions.filter(function (s) {
+        return (!p.flowId || s.flowId === p.flowId) && Date.parse(s.c) >= from && (!u || String(s.user).toUpperCase().indexOf(u) >= 0) &&
+               (!p.outcome || outcomeOf(s) === p.outcome);
+      }).slice(0, 200).map(function (s) {
+        return { id: s.id, flowId: s.flowId, version: s.v, user: s.user, outcome: outcomeOf(s), started: s.c, updated: s.u, node: s.node,
+                 turns: s.events.filter(function (e) { return e.dir === 'IN'; }).length };
+      });
+    },
+    loadConversation: function (db, p) {
+      checkHistory();
+      var s = activity(db).sessions.find(function (x) { return x.id === p.sessionId; });
+      if (!s) fail('error', 'Conversation "' + p.sessionId + '" was not found (it may have been purged).');
+      return { session: { id: s.id, flowId: s.flowId, version: s.v, user: s.user, outcome: outcomeOf(s), started: s.c, updated: s.u },
+               events: clone(s.events) };
     },
     listRest: function (db) { return clone(db.rest || [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); },
     listLovs: function (db) { return clone((db.lovs || []).filter(function (l) { return l.enabled !== false; })); },

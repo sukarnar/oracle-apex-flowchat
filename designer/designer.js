@@ -2,7 +2,7 @@
  * FlowChat Designer: visual editor for FlowChat flow definitions.
  * No dependencies. Produces the same JSON the engines run (plus "ui" positions, which engines ignore).
  *
- * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, flowchat-package.js, designer.js.
+ * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, flowchat-package.js, flowchat-stats.js, designer.js.
  */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
   function boot() {
 
   // ======================================================================== constants
-  const VERSION = '1.10.0 (packages)';
+  const VERSION = '1.11.0 (activity)';
   const NODE_W = 230;
   const BUILTIN_USER = 'app_user';   // {{app_user}}: the signed-in user, filled in by the server
   const STORE_KEY = 'flowchat-designer:v1';
@@ -87,11 +87,13 @@
         <button type="button" data-tab="test" role="tab">Test</button>
         <button type="button" data-tab="data" role="tab" title="Data sources, lookup lists, agent tools and skills">Data</button>
         <button type="button" data-tab="json" role="tab">JSON</button>
+        <button type="button" data-tab="activity" role="tab" title="How conversations of this flow went" hidden>Activity</button>
         <button type="button" data-tab="admin" role="tab" title="Connectors, REST APIs and AI models" hidden>Admin</button>
       </nav>
       <div class="tab-body" id="fcd-tab-props"></div>
       <div class="tab-body" id="fcd-tab-check" hidden></div>
       <div class="tab-body" id="fcd-tab-data" hidden></div>
+      <div class="tab-body" id="fcd-tab-activity" hidden></div>
       <div class="tab-body" id="fcd-tab-admin" hidden></div>
       <div class="tab-body" id="fcd-tab-test" hidden>
         <div class="test-bar">
@@ -1271,6 +1273,9 @@
       if (hid) chips.push(h('span', { class: 'chip', text: 'Hidden', title: 'Hidden on screen and masked in logs' }));
       else if (n.pii || (n.type === 'ask' && (S.flow.piiSlots || []).indexOf(n.slot) >= 0)) chips.push(h('span', { class: 'chip', text: 'PII', title: 'Masked in logs' }));
       if (chips.length) el.append(h('div', { class: 'nchips' }, chips));
+      const sb = statBadges && activity.flowId === S.flow.flowId && statBadges[n.id];
+      if (sb) el.append(h('div', { class: 'nstat', title: sb.reached + ' conversations reached this step; ' + sb.dropped + ' stopped here' },
+        h('span', { text: sb.reached + ' reached' }), sb.dropped ? h('span', { class: 'drop', text: sb.dropped + ' stopped' }) : null));
       const ps = ports(n);
       ps.forEach((p, i) => {
         const pe = h('div', {
@@ -3585,11 +3590,12 @@
   function setTab(tab) {
     S.tab = tab;
     ROOT.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    ['props', 'check', 'test', 'data', 'json', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    ['props', 'check', 'test', 'data', 'json', 'activity', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
     if (tab === 'check') renderCheck();
     if (tab === 'json') renderJson();
     if (tab === 'data') renderData();
     if (tab === 'admin') renderAdmin();
+    if (tab === 'activity') renderActivity();
     if (tab === 'test') { renderMocks(); if (!testEngine) runTest(); }
   }
 
@@ -3878,6 +3884,218 @@
       loadDbMeta();
       if (flowsDone.some((x) => x.id === S.db.flowId)) toast('The flow open in the editor was imported as a new draft. Open it to see the imported version.', 7000);
     };
+  }
+
+  // ======================================================================== activity: statistics and conversations
+  // designer/flowchat-stats.js (window.FlowChatStats) computes; FC_DESIGNER's flowStats / listConversations /
+  // loadConversation supply the data. Statistics hold no names or answers; conversations are for Admin tab users.
+  const STATS = window.FlowChatStats || null;
+  const OUTCOMES = { completed: ['Completed', 'always'], failed: ['Failed', 'bad'], abandoned: ['Stopped', 'sometimes'], active: ['In progress', 'never'] };
+  let activity = { flowId: null, days: 30, summary: null, error: null, loading: false, onCanvas: false, at: null };
+  let statBadges = null;   // {nodeId: {reached, dropped}} while "Show on canvas" is on
+
+  function stepLabel(id) {
+    const n = byId(id);
+    if (!n) return id + ' (not in this version)';
+    const t = TYPES[n.type];
+    const text = n.label || n.prompt || n.text || n.goal || '';
+    const short = String(text).replace(/\s+/g, ' ').trim().slice(0, 60);
+    return t ? t.label + (short ? ': ' + short : '') : short;
+  }
+  function goToNode(id) {
+    if (!byId(id)) return;
+    S.sel = { kind: 'node', id };
+    renderCanvas();
+    centerOn(id);
+  }
+  function setBadges() {
+    statBadges = activity.onCanvas && activity.summary && activity.flowId === S.flow.flowId ? STATS.canvasBadges(activity.summary) : null;
+    renderCanvas();
+  }
+
+  async function loadActivity() {
+    const flowId = S.flow.flowId, days = activity.days;
+    activity = Object.assign(activity, { flowId, summary: null, error: null, loading: true });
+    renderActivity();
+    try {
+      const r = await BACKEND.call('flowStats', { flowId, days });
+      if (activity.flowId !== flowId || activity.days !== days) return;   // the user moved on
+      activity.summary = STATS.summarize({ sessions: r.sessions, nodes: r.nodes, now: r.now });
+      activity.summary.capped = !!r.capped;
+      activity.at = clockTime();
+    } catch (e) {
+      if (activity.flowId !== flowId) return;
+      activity.error = metaError(e);
+    }
+    activity.loading = false;
+    setBadges();
+    renderActivity();
+  }
+
+  function tile(label, value, sub, title) {
+    return h('div', { class: 'stile', title: title || null },
+      h('div', { class: 'slabel', text: label }), h('div', { class: 'svalue', text: value }), sub ? h('div', { class: 'ssub', text: sub }) : null);
+  }
+  // One horizontal bar per row, a single hue: length = value / max. Hover shows the exact figures.
+  function barList(rows, opts) {
+    const max = Math.max.apply(null, rows.map((r) => r.value).concat([0])) || 1;
+    return h('div', { class: 'barlist' }, rows.map((r) => h('button', {
+      class: 'barrow', title: r.title, onclick: r.node ? () => goToNode(r.node) : null, disabled: !(r.node && byId(r.node))
+    },
+      h('span', { class: 'bname' }, h('span', { class: 'mono', text: r.node || r.name }), h('span', { class: 'hint', text: r.sub || '' })),
+      h('span', { class: 'btrack' }, h('span', { class: 'bfill', style: 'width:' + Math.max(2, (r.value / max) * 100) + '%' })),
+      h('span', { class: 'bval', text: r.text }))));
+  }
+
+  function renderActivity() {
+    if (S.tab !== 'activity') return;
+    const body = $('tab-activity');
+    body.textContent = '';
+    body.append(h('div', { class: 'ptitle', text: 'Activity' }));
+    if (!BACKEND || !STATS) { body.append(h('p', { class: 'pdesc', text: 'Activity needs the designer in database mode.' })); return; }
+    if (!S.flow.flowId) { body.append(h('p', { class: 'pdesc', text: 'Give the flow an id and publish it: then its conversations show here.' })); return; }
+    if (activity.flowId !== S.flow.flowId && !activity.loading) { loadActivity(); return; }
+    body.append(h('p', { class: 'pdesc', text: 'How conversations of "' + S.flow.flowId + '" went, all versions together. ' +
+      'An unfinished conversation idle for ' + STATS.IDLE_MINUTES + ' minutes counts as stopped. No names or answers are shown here.' }));
+    const period = sel([['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']], String(activity.days),
+      (v) => { activity.days = Number(v); loadActivity(); });
+    const onCanvas = h('label', { class: 'check', title: 'Show how many conversations reached each step, and how many stopped there' },
+      h('input', { type: 'checkbox', checked: activity.onCanvas, onchange: (e) => { activity.onCanvas = e.target.checked; setBadges(); } }), ' Show on canvas');
+    body.append(h('div', { class: 'rowx actbar' }, period, h('button', { class: 'btn', text: 'Reload', onclick: loadActivity }), onCanvas,
+      activity.at ? h('span', { class: 'hint', text: 'as of ' + activity.at }) : null));
+    if (activity.loading) { body.append(h('p', { class: 'hint', text: 'Loading…' })); return; }
+    if (activity.error) { body.append(h('div', { class: 'prob error', text: activity.error })); return; }
+    const s = activity.summary;
+    if (!s) return;
+    const o = s.outcomes, stopped = o.abandoned + o.failed;
+    if (!s.total) {
+      body.append(h('p', { class: 'hint', text: 'No conversations in this period. Conversations appear once the flow is published and used.' }));
+    } else {
+      body.append(h('div', { class: 'stiles' },
+        tile('Conversations', STATS.fmtNum(s.total), o.active ? o.active + ' in progress now' : null),
+        tile('Completed', STATS.fmtPct(s.completionRate), STATS.fmtNum(o.completed) + ' of ' + STATS.fmtNum(o.completed + stopped) + ' finished',
+             'Completed, out of the conversations that are over (in-progress ones are not counted yet)'),
+        tile('Time to complete', STATS.fmtSecs(s.medianSecs), 'median'),
+        tile('Stopped', STATS.fmtNum(stopped), o.failed ? o.failed + ' with an error' : 'left before the end')));
+      if (s.capped) body.append(h('div', { class: 'prob warning', text: 'Only the newest 5,000 conversations are counted. Choose a shorter period for exact figures.' }));
+      if (s.dropOff.length) {
+        body.append(h('div', { class: 'ssec', text: 'Where people stop' }),
+          barList(s.dropOff.slice(0, 8).map((d) => ({ node: d.node, sub: stepLabel(d.node), value: d.count,
+            text: d.count + ' · ' + STATS.fmtPct(d.share),
+            title: d.node + ': ' + d.abandoned + ' left here, ' + d.failed + ' failed here (' + STATS.fmtPct(d.share) + ' of all stops)' }))));
+      }
+      if (s.steps.length) {
+        body.append(h('div', { class: 'ssec', text: 'Slowest questions' }),
+          barList(s.steps.filter((x) => x.medSecs != null).slice(0, 8).map((x) => ({ node: x.node, value: x.medSecs, text: STATS.fmtSecs(x.medSecs),
+            sub: x.perSession > 1.2 ? 'answered ' + x.perSession.toFixed(1) + '× per conversation (corrections or retries)' : stepLabel(x.node),
+            title: x.node + ': median ' + STATS.fmtSecs(x.medSecs) + ' to answer; ' + x.answers + ' answers in ' + x.sessions + ' conversations' }))));
+      }
+      if (s.agents.length) {
+        body.append(h('div', { class: 'ssec', text: 'Agents' }),
+          h('table', { class: 'stable' },
+            h('thead', {}, h('tr', {}, ['Step', 'Conversations', 'Model calls', 'Avg per call', 'Tool calls', 'Tokens in / out'].map((t) => h('th', { text: t })))),
+            h('tbody', {}, s.agents.map((a) => h('tr', {},
+              h('td', { class: 'mono', text: a.node }), h('td', { text: STATS.fmtNum(a.sessions) }),
+              h('td', { text: STATS.fmtNum(a.calls) + ' (' + a.callsPerSession.toFixed(1) + ' each)' }),
+              h('td', { text: STATS.fmtSecs(a.avgMs / 1000) }), h('td', { text: STATS.fmtNum(a.tools) }),
+              h('td', { text: a.in || a.out ? STATS.fmtNum(a.in) + ' / ' + STATS.fmtNum(a.out) : 'not reported' }))))),
+          h('p', { class: 'hint', text: 'Tokens are counted when the model provider reports them. Usage is recorded from this FlowChat version on.' }));
+      }
+      if (s.byVersion.length > 1) {
+        body.append(h('div', { class: 'ssec', text: 'By version' }),
+          h('table', { class: 'stable' }, h('thead', {}, h('tr', {}, ['Version', 'Conversations', 'Completed'].map((t) => h('th', { text: t })))),
+            h('tbody', {}, s.byVersion.map((v) => h('tr', {}, h('td', { text: 'v' + v.version }), h('td', { text: STATS.fmtNum(v.total) }),
+              h('td', { text: STATS.fmtPct(v.completionRate) }))))));
+      }
+      if (s.byDay.length > 1) {
+        const max = Math.max.apply(null, s.byDay.map((d) => d.started)) || 1;
+        body.append(h('div', { class: 'ssec', text: 'Conversations started per day' }),
+          h('div', { class: 'daybars', role: 'img', 'aria-label': 'Conversations started per day, ' + s.byDay[0].day + ' to ' + s.byDay[s.byDay.length - 1].day },
+            s.byDay.map((d) => h('span', { class: 'dbar', title: d.day + ': ' + d.started + ' started, ' + d.completed + ' completed',
+              style: 'height:' + Math.max(4, (d.started / max) * 100) + '%' }))),
+          h('div', { class: 'daylabels' }, h('span', { text: s.byDay[0].day }), h('span', { text: s.byDay[s.byDay.length - 1].day })));
+      }
+    }
+    body.append(h('div', { class: 'ssec', text: 'Conversations' }));
+    if (isAdmin()) body.append(h('button', { class: 'btn', text: 'Browse conversations…', onclick: () => historyDialog(S.flow.flowId) }),
+      h('p', { class: 'hint', text: 'Read single conversations step by step, for example to see why people stop. Hidden answers stay masked.' }));
+    else body.append(h('p', { class: 'hint', text: 'Single conversations hold personal data, so only Admin tab users can read them.' }));
+  }
+
+  function fmtWhen(iso) { const t = Date.parse(iso); return isNaN(t) ? '' : new Date(t).toLocaleString(); }
+  function outcomePill(o) { const x = OUTCOMES[o] || [o, 'never']; return h('span', { class: 'pill ' + x[1], text: x[0] }); }
+
+  function historyDialog(flowId) {
+    const m = modal('Conversations', { width: 'min(900px, 95vw)' });
+    const f = { flowId: flowId || '', outcome: '', user: '', days: 30 };
+    const list = h('div', { class: 'hlist' });
+    const search = async () => {
+      list.replaceChildren(h('p', { class: 'hint', text: 'Loading…' }));
+      let rows;
+      try { rows = await BACKEND.call('listConversations', { flowId: f.flowId || null, outcome: f.outcome || null, user: f.user || null, days: f.days }); }
+      catch (e) { list.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
+      if (!rows.length) { list.replaceChildren(h('p', { class: 'hint', text: 'No conversations match.' })); return; }
+      list.replaceChildren(h('table', { class: 'stable hover' },
+        h('thead', {}, h('tr', {}, ['Started', 'User', 'Outcome', 'Flow', 'Last step', 'Answers'].map((t) => h('th', { text: t })))),
+        h('tbody', {}, rows.map((r) => h('tr', { tabindex: '0', title: 'Open the conversation',
+          onclick: () => showConversation(r.id), onkeydown: (e) => { if (e.key === 'Enter') showConversation(r.id); } },
+          h('td', { text: fmtWhen(r.started) }), h('td', { text: r.user || '–' }), h('td', {}, outcomePill(r.outcome)),
+          h('td', { class: 'mono', text: r.flowId + ' v' + r.version }), h('td', { class: 'mono', text: r.node || '–' }), h('td', { text: String(r.turns) }))))),
+        rows.length >= 200 ? h('p', { class: 'hint', text: 'The newest 200 are shown. Narrow the search to see others.' }) : null);
+    };
+    const filters = h('div', { class: 'rowx hfilters' },
+      sel([['', 'All flows']].concat(flowId ? [[flowId, flowId]] : []), f.flowId, (v) => { f.flowId = v; search(); }),
+      sel([['', 'Any outcome'], ['completed', 'Completed'], ['abandoned', 'Stopped'], ['failed', 'Failed'], ['active', 'In progress']], '', (v) => { f.outcome = v; search(); }),
+      sel([['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last year']], '30', (v) => { f.days = Number(v); search(); }),
+      h('input', { class: 'in', placeholder: 'User contains…', 'aria-label': 'User', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); f.user = e.target.value.trim(); search(); } },
+                   onchange: (e) => { f.user = e.target.value.trim(); search(); } }));
+    const listView = h('div', {}, filters, list);
+    const detail = h('div', { hidden: true });
+    m.body.append(listView, detail);
+    m.foot.append(h('button', { class: 'btn', text: 'Close', onclick: m.close }));
+
+    async function showConversation(id) {
+      listView.hidden = true;
+      detail.hidden = false;
+      detail.replaceChildren(h('p', { class: 'hint', text: 'Loading…' }));
+      const back = h('button', { class: 'btn', text: '← All conversations', onclick: () => { detail.hidden = true; listView.hidden = false; } });
+      let r;
+      try { r = await BACKEND.call('loadConversation', { sessionId: id }); }
+      catch (e) { detail.replaceChildren(back, h('div', { class: 'prob error', text: metaError(e) })); return; }
+      const s = r.session;
+      detail.replaceChildren(back,
+        h('div', { class: 'hhead' }, h('b', { text: s.user || 'Anonymous' }), outcomePill(s.outcome),
+          h('span', { class: 'hint mono', text: s.flowId + ' v' + s.version + ' · ' + s.id }),
+          h('span', { class: 'hint', text: fmtWhen(s.started) + ' → ' + fmtWhen(s.updated) })),
+        h('div', { class: 'transcript' }, r.events.map(eventRow)));
+    }
+    search();
+  }
+
+  // One logged event as a transcript line. Payloads are as FC_ENGINE logged them (masking already applied).
+  function eventRow(e) {
+    const d = e.data || {}, time = h('span', { class: 'tt', text: fmtWhen(e.at).replace(/^.*?,\s*/, '') });
+    const where = e.node ? h('span', { class: 'tnode mono', text: e.node, title: 'Step ' + e.node }) : null;
+    const compact = (o) => { const t = JSON.stringify(o); return t.length > 300 ? t.slice(0, 300) + '…' : t; };
+    if (e.dir === 'IN') {
+      if (!e.node && !('value' in d) && !d.command) return h('div', { class: 'tsys' }, time, 'Started', Object.keys(d).length ? h('span', { class: 'mono', text: ' ' + compact(d) }) : null);
+      const v = 'value' in d ? (typeof d.value === 'object' ? compact(d.value) : String(d.value)) : d.command ? '[' + d.command + ']' : compact(d);
+      return h('div', { class: 'tin' }, h('div', { class: 'tbub', text: v }), h('div', { class: 'tmeta' }, where, time));
+    }
+    if (e.dir === 'OUT') {
+      if (d.error) return h('div', { class: 'tsys err' }, time, where, ' Error: ' + d.error);
+      if (Array.isArray(d.messages)) {
+        // a turn (see "Turn protocol"): what the assistant said, then what it waits for
+        const bubbles = d.messages.filter((x) => x && (x.text || x.title))
+          .map((x) => h('div', { class: 'tbub' + (x.type === 'error' ? ' err' : ''), text: x.text || x.title }));
+        const w = d.await;
+        if (!bubbles.length && w && w.label) bubbles.push(h('div', { class: 'tbub wait', text: 'Waits for: ' + w.label }));
+        if (!bubbles.length && d.status && d.status !== 'in_progress') bubbles.push(h('div', { class: 'tbub wait', text: 'Ended (' + d.status + ')' }));
+        return h('div', { class: 'tout' }, bubbles, h('div', { class: 'tmeta' }, where, time));
+      }
+      return h('div', { class: 'tsys' }, time, where, ' ' + (d.action ? d.action + ': ' : '') + compact(d));
+    }
+    return h('details', { class: 'tdbg' }, h('summary', {}, time, ' debug ', where, ' ' + (d.event || '')), h('pre', { text: JSON.stringify(d, null, 2) }));
   }
 
   // ---- data sources & connectors from the database
@@ -4696,6 +4914,7 @@
       $('btnSaveDb').onclick = () => saveToDb(false);
       $('btnPublishDb').onclick = () => saveToDb(true);
       if (PKG) { $('btnPackage').hidden = false; $('btnPackage').onclick = () => packageDialog('export'); }
+      if (STATS) ROOT.querySelector('.tabs [data-tab=activity]').hidden = false;
     }
     $('fileInput').onchange = (e) => {
       const file = e.target.files[0];
