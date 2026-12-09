@@ -1799,48 +1799,27 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
   `tests/update.test.js`, `tests/verify.test.js`, `tests/lov.test.js`, `tests/mine.test.js`,
   `tests/appuser.test.js`, `tests/phase-e.test.js`, `tests/set.test.js`, `tests/menu.test.js`,
   `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`), plus manual end-to-end runs of the demos.
-- **The REST call node's and REST tools' PL/SQL (`run_rest`, `rest_call`, `rest_tool` and the other `rest_*` helpers in `FC_ENGINE`,
-  `17_rest_endpoints.sql`, `list_rest` in `FC_DESIGNER`) has not been compiled or called a real API
-  yet.** It mirrors the tested JavaScript engine.
-- **Agent cards in PL/SQL (`ag_card` and `show_card` in FC_ENGINE, `save_tool_card`, `save_meta`,
-  `delete_meta`, `preview_lov` and the Admin tab's functions in FC_DESIGNER) have not been compiled
-  yet.** They mirror `buildCardMessage` in `widget/flowchat-engine.js` (`tests/agent.test.js`).
-- **`fc_automate.list_flows`, the per-person flows (`FC_AUTOMATE_USERS.FLOWS`, `map_user`'s `p_flows`), the
-  `DOMAIN\user` handling in LOCAL mode and the `flows` ORDS template have not been compiled yet.** They
-  mirror `tools/flowchat-cards.js` (`tests/cards.test.js`); the Windows client is tested against the
-  Node stand-in (`tests/windows_client_test.py`), not against ORDS.
-- **`FC_CHANNEL` (`25_fc_channel.sql`), `run_teams` in `FC_ENGINE` and the `teams` type in
-  `FC_DESIGNER`'s check have not been compiled or posted to a real channel yet.** They mirror
-  `channelCard` / `createTeamsPoster` in `tools/flowchat-cards.js` and the JavaScript engine, which
-  `tests/channel.test.js` covers.
-- **`FC_AUTOMATE` (Power Automate + Adaptive Cards) and its ORDS endpoint have not been compiled or
-  called by Power Automate yet.** They mirror `tools/flowchat-cards.js`, which `tests/cards.test.js`
-  covers.
-- **The `it_helpdesk` sample (`22_seed_helpdesk_flow.sql`) and the engine change that keeps skipped
-  optional questions skipped after an Edit (`FC_ENGINE`, ask nodes) have not been compiled yet.** The
-  flow is tested through the JavaScript Teams handler (`tests/helpdesk.test.js`).
-- **`FC_TEAMS` and its ORDS endpoint have not been compiled or called by Teams yet.** They mirror
-  `tools/flowchat-teams.js`, which `tests/teams.test.js` covers. `FC_CLIENT` (batch and turn by turn)
-  compiles.
-- **Hidden answers in PL/SQL (`redact_mode`, `mask_display`, `current_redact` in `FC_ENGINE`) have
-  not been compiled yet.** They mirror the tested JavaScript engine.
-- **The database-error handling in Save changes and Bulk update (`db_error_text`, `undo_to` and the
-  `fc_save` / `fc_bulk_row` savepoints in `FC_ENGINE`) has not been compiled or tested against a real
-  trigger yet.** It mirrors the tested JavaScript engine.
-- **The Agent node's PL/SQL (the `ag_*` routines in `FC_ENGINE`, `15_ai_tables.sql`, `list_ai` in
-  `FC_DESIGNER`) has not been compiled or run against a real model yet.** It mirrors the tested
-  JavaScript engine.
-- **The Workflow node's PL/SQL (`run_workflow` in `FC_ENGINE`, the `workflow` type in
-  `FC_DESIGNER`'s check) has not been compiled or started a real APEX workflow yet.** It mirrors the
-  tested JavaScript engine. It needs APEX 23.2 or later (`APEX_WORKFLOW`).
-- **The Email node's PL/SQL (`run_email` in `FC_ENGINE`) has not been compiled or sent a real email
-  yet.** It mirrors the tested JavaScript engine.
-- **The Phase E PL/SQL (`FC_ENGINE`, `01_tables.sql`, `upgrade_phase_e.sql`, `14_seed_expense_flow.sql`)
-  has not been compiled yet.** It mirrors the JavaScript engine, which is tested. Expect possible small
-  compile fixes when you run `upgrade_phase_e.sql`.
-- **The Phase D PL/SQL (Verify step and lookup lists in `FC_ENGINE`, `FC_DATA`, `FC_DESIGNER`,
-  `02c_lovs.sql`, `10_verify_demo.sql`, `12_lov_demo.sql`) has not been compiled yet.** It mirrors the
-  JavaScript engine, which is tested. Expect possible small compile fixes when you run `upgrade_phase_d.sql`.
+- **Confirmed in APEX 23.x** (reported from a real install, December 2026):
+  - Both region plugins (FlowChat Designer and FlowChat Chat) import and work.
+  - The Agent node runs against real AI models.
+  - The REST call node calls real APIs.
+  - The designer's Admin tab (connectors, REST APIs, AI models, with their tests) works.
+  - The Windows client runs flows through `FC_AUTOMATE`'s ORDS endpoints, including the list of flows.
+  - Every FlowChat package compiles, including the parts listed below that haven't been run yet.
+- **Compiled, but not yet confirmed in use:** agent cards (`show_card`, `FC_AI_TOOLS.CARD`) and formatted
+  agent text; REST tools (agent tools of type REST); the designer's editors for lookup lists, agent tools,
+  skills and cards; hidden answers; database-error handling in Save changes and Bulk update (not yet
+  tried against a real trigger); the Workflow node (needs APEX 23.2 or later, `APEX_WORKFLOW`); the
+  Email node; the Post to Teams node (`run_teams`); and the Phase D and E features. Each mirrors the
+  JavaScript engine, which the tests above cover.
+- **Compiled, but not yet run against the real service** (Teams and Power Automate: not yet possible on the test tenant, which lacks the permissions):
+  - `FC_CHANNEL` (`25_fc_channel.sql`): posting to a Teams channel. Mirrors `tools/flowchat-cards.js` (`tests/channel.test.js`).
+  - Power Automate calling `FC_AUTOMATE` (Adaptive Cards in Teams). The same endpoints work for the Windows
+    client. Mirrors `tools/flowchat-cards.js` (`tests/cards.test.js`).
+  - `FC_TEAMS` (Teams outgoing webhook) and its ORDS endpoint (not yet called by Teams). Mirrors `tools/flowchat-teams.js` (`tests/teams.test.js`).
+  - The `it_helpdesk` sample (`22_seed_helpdesk_flow.sql`), tested through the JavaScript Teams handler (`tests/helpdesk.test.js`).
+- `FC_CLIENT` (batch and turn by turn): running a REST call step from it outside APEX
+  (SQL*Plus, a scheduler job) hasn't been tried; Web Credentials probably need an APEX session there.
 - Phases 1 to C (`FC_ENGINE`, `FC_DATA`, `FC_DESIGNER`) have been installed and run on Oracle with APEX,
   including the designer's database mode.
 - **Standalone designer:** without `data-backend="apex"`, the data source catalog is local. Keep it
@@ -1850,12 +1829,6 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 - **Re-upload changed files:** after updating `designer.js` or `designer.css` in APEX, re-upload
   them. APEX versions static file URLs, so browsers pick up the change. On a plain web server,
   force-reload to avoid a cached copy.
-- **The designer region plugin has not been imported into a real APEX instance yet.** Its PL/SQL and
-  the export format follow APEX 23.2; the designer side (`apex.server.plugin`) is tested in
-  `tests/apex-plugin-test.html`. If the import fails, the manual setup above works the same way.
-- **The FlowChat Chat region plugin has not been imported into a real APEX instance yet** either.
-  The widget side (`apex.server.plugin`, region-locked flow) is tested in `tests/apex-chat-plugin-test.html`.
-  If the import fails, the Static Content region with `<flow-chat>` works the same way.
 - Not done yet: LLM extraction from free text. Repeat items can't contain file answers yet;
   use a separate Ask step for the file.
 - When an edit replays the flow, lookups are not re-run. For example, if you change the email,
