@@ -43,6 +43,7 @@ create or replace package body fc_engine as
   function ag_out_spec (p_node in json_object_t, p_name in varchar2) return json_object_t;         -- forward
   function ag_get (c in out nocopy t_ctx, p_id in varchar2) return json_object_t;                  -- forward
   function ag_err (p_text in varchar2) return json_object_t;                                       -- forward
+  function parse_file (p_spec in json_object_t, p_file in json_object_t, p_blob out blob) return json_object_t;   -- forward (ch_upload)
 
   ------------------------------------------------------------------------------
   -- scalar helpers
@@ -4409,6 +4410,7 @@ create or replace package body fc_engine as
     l_msg   json_object_t;
     l_first varchar2(4000);
     l_lbl   varchar2(200);
+    l_fld   varchar2(100);
     l_exits json_array_t;
     l_e     json_object_t;
     l_ex    json_object_t;
@@ -4449,8 +4451,9 @@ create or replace package body fc_engine as
               if str(l_f, 'field') is not null and str(l_f, 'value') is not null then
                 l_op := lower(str(l_f, 'op'));
                 if l_op is null or instr(c_ch_ops, ',' || l_op || ',') = 0 then l_op := 'eq'; end if;
+                l_fld := substr(str(l_f, 'field'), 1, 100);   -- str() is private: not callable inside SQL
                 select count(*) into l_n from fc_data_source_fields
-                 where source_id = l_src and field = substr(str(l_f, 'field'), 1, 100) and searchable = 'Y';
+                 where source_id = l_src and field = l_fld and searchable = 'Y';
                 if l_n = 0 then l_bad := substr(l_bad || case when l_bad is not null then ', ' end || str(l_f, 'field'), 1, 2000); end if;
                 l_cr := json_object_t();
                 l_cr.put('field', str(l_f, 'field'));
@@ -4871,7 +4874,7 @@ create or replace package body fc_engine as
       ch_stat(c, l_id, 'uploadsFailed');
       dbg_kv(c, 'chatUpload', l_id, 'ok', 'false', 'reason', substr(str(l_r, 'error'), 1, 500));
       add_msg(c, 'error', 'I couldn''t read ' || str(l_val, 'name') || ': '
-              || regexp_replace(nvl(str(l_r, 'error'), 'the file could not be read'), '\.?$', '.'));
+              || regexp_replace(nvl(str(l_r, 'error'), 'the file could not be read'), '\.?$', '.', 1, 1));
       return;
     end if;
     l_u := json_object_t();

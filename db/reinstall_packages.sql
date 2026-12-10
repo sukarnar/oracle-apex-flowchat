@@ -4,6 +4,8 @@
 set define off
 set serveroutput on
 
+prompt == Data source field flags (GROUPABLE / AGGREGATABLE, needed by FC_DATA and FC_DESIGNER; skipped when present)
+@@02d_data_totals.sql
 prompt == FC_DATA
 @@02b_fc_data.sql
 prompt == FC_ENGINE

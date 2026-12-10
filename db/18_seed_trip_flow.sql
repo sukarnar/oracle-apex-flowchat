@@ -306,6 +306,10 @@ create or replace package body fc_demo_trips as
     l_status trips.status%type;
     l_upd    trips.updated_at%type;
     l_out    json_object_t := json_object_t();
+    -- values for the SQL below, read first: functions and json_object_t methods are not called inside SQL
+    l_tr     trips%rowtype;
+    l_ds     trip_destinations%rowtype;
+    l_ec     trip_emergency_contacts%rowtype;
   begin
     -- The flow already asks for these; the server checks again because the rules live here.
     if l_dest.get_size = 0 then
@@ -344,24 +348,42 @@ create or replace package body fc_demo_trips as
       if l_s.get_string('trip_updated_at') is null or stamp(l_upd) <> l_s.get_string('trip_updated_at') then
         return result(false, 'Trip ' || l_no || ' was changed somewhere else after you opened it. Please start again to load the latest version.');
       end if;
+    end if;
+
+    l_tr.business_purpose      := case when l_type <> 'PERSONAL' then l_s.get_string('business_purpose') end;
+    l_tr.export_review         := nvl(yn(l_s.get_string('export_review')), 'N');
+    l_tr.exp_devices           := yn(l_s.get_string('exp_devices'));
+    l_tr.exp_device_list       := case when l_s.get_string('exp_devices') = 'Y' then l_s.get_string('exp_device_list') end;
+    l_tr.exp_tech_data         := yn(l_s.get_string('exp_tech_data'));
+    l_tr.exp_sanctioned        := yn(l_s.get_string('exp_sanctioned'));
+    l_tr.exp_foreign_officials := yn(l_s.get_string('exp_foreign_officials'));
+    l_tr.exp_hardware          := yn(l_s.get_string('exp_hardware'));
+    l_tr.exp_encryption        := yn(l_s.get_string('exp_encryption'));
+    l_tr.clr_passport          := yn(l_s.get_string('clr_passport'));
+    l_tr.clr_visa              := l_s.get_string('clr_visa');
+    l_tr.clr_briefing          := yn(l_s.get_string('clr_briefing'));
+    l_tr.clr_level             := l_s.get_string('clr_level');
+    l_tr.clr_fso_notified      := case when l_tr.clr_level <> 'NONE' then yn(l_s.get_string('clr_fso_notified')) end;
+
+    if l_id is not null then
       update trips
          set travel_type = l_type,
-             business_purpose = case when l_type <> 'PERSONAL' then l_s.get_string('business_purpose') end,
+             business_purpose = l_tr.business_purpose,
              status = 'SAVED',
              rejection_note = null,
-             export_review = nvl(yn(l_s.get_string('export_review')), 'N'),
-             exp_devices = yn(l_s.get_string('exp_devices')),
-             exp_device_list = case when l_s.get_string('exp_devices') = 'Y' then l_s.get_string('exp_device_list') end,
-             exp_tech_data = yn(l_s.get_string('exp_tech_data')),
-             exp_sanctioned = yn(l_s.get_string('exp_sanctioned')),
-             exp_foreign_officials = yn(l_s.get_string('exp_foreign_officials')),
-             exp_hardware = yn(l_s.get_string('exp_hardware')),
-             exp_encryption = yn(l_s.get_string('exp_encryption')),
-             clr_passport = yn(l_s.get_string('clr_passport')),
-             clr_visa = l_s.get_string('clr_visa'),
-             clr_briefing = yn(l_s.get_string('clr_briefing')),
-             clr_level = l_s.get_string('clr_level'),
-             clr_fso_notified = case when l_s.get_string('clr_level') <> 'NONE' then yn(l_s.get_string('clr_fso_notified')) end,
+             export_review = l_tr.export_review,
+             exp_devices = l_tr.exp_devices,
+             exp_device_list = l_tr.exp_device_list,
+             exp_tech_data = l_tr.exp_tech_data,
+             exp_sanctioned = l_tr.exp_sanctioned,
+             exp_foreign_officials = l_tr.exp_foreign_officials,
+             exp_hardware = l_tr.exp_hardware,
+             exp_encryption = l_tr.exp_encryption,
+             clr_passport = l_tr.clr_passport,
+             clr_visa = l_tr.clr_visa,
+             clr_briefing = l_tr.clr_briefing,
+             clr_level = l_tr.clr_level,
+             clr_fso_notified = l_tr.clr_fso_notified,
              updated_at = systimestamp
        where trip_id = l_id;
       delete from trip_destinations where trip_id = l_id;
@@ -370,30 +392,35 @@ create or replace package body fc_demo_trips as
       insert into trips (itinerary_no, employee, travel_type, business_purpose, status, export_review,
                          exp_devices, exp_device_list, exp_tech_data, exp_sanctioned, exp_foreign_officials, exp_hardware, exp_encryption,
                          clr_passport, clr_visa, clr_briefing, clr_level, clr_fso_notified)
-      values (l_no, l_user, l_type, case when l_type <> 'PERSONAL' then l_s.get_string('business_purpose') end, 'SAVED',
-              nvl(yn(l_s.get_string('export_review')), 'N'),
-              yn(l_s.get_string('exp_devices')), case when l_s.get_string('exp_devices') = 'Y' then l_s.get_string('exp_device_list') end,
-              yn(l_s.get_string('exp_tech_data')), yn(l_s.get_string('exp_sanctioned')), yn(l_s.get_string('exp_foreign_officials')),
-              yn(l_s.get_string('exp_hardware')), yn(l_s.get_string('exp_encryption')),
-              yn(l_s.get_string('clr_passport')), l_s.get_string('clr_visa'), yn(l_s.get_string('clr_briefing')),
-              l_s.get_string('clr_level'), case when l_s.get_string('clr_level') <> 'NONE' then yn(l_s.get_string('clr_fso_notified')) end)
+      values (l_no, l_user, l_type, l_tr.business_purpose, 'SAVED', l_tr.export_review,
+              l_tr.exp_devices, l_tr.exp_device_list, l_tr.exp_tech_data, l_tr.exp_sanctioned, l_tr.exp_foreign_officials,
+              l_tr.exp_hardware, l_tr.exp_encryption,
+              l_tr.clr_passport, l_tr.clr_visa, l_tr.clr_briefing, l_tr.clr_level, l_tr.clr_fso_notified)
       returning trip_id into l_id;
     end if;
 
     for i in 0 .. l_dest.get_size - 1 loop
       l_d := treat(l_dest.get(i) as json_object_t);
+      l_ds.city           := l_d.get_string('city');
+      l_ds.country        := l_d.get_string('country');
+      l_ds.departure_date := iso_date(l_d.get_string('departure_date'));
+      l_ds.arrival_date   := iso_date(l_d.get_string('arrival_date'));
+      l_ds.travel_medium  := l_d.get_string('travel_medium');
+      l_ds.transport_name := l_d.get_string('transport_name');
       insert into trip_destinations (trip_id, seq, city, country, departure_date, arrival_date, travel_medium, transport_name)
-      values (l_id, i + 1, l_d.get_string('city'), l_d.get_string('country'),
-              iso_date(l_d.get_string('departure_date')), iso_date(l_d.get_string('arrival_date')),
-              l_d.get_string('travel_medium'), l_d.get_string('transport_name'));
+      values (l_id, i + 1, l_ds.city, l_ds.country, l_ds.departure_date, l_ds.arrival_date, l_ds.travel_medium, l_ds.transport_name);
     end loop;
 
     -- The contacts list in the chat is the whole list: replace the user's contacts with it.
     delete from trip_emergency_contacts where employee = l_user;
     for i in 0 .. l_cont.get_size - 1 loop
       l_d := treat(l_cont.get(i) as json_object_t);
+      l_ec.name         := l_d.get_string('name');
+      l_ec.relationship := l_d.get_string('relationship');
+      l_ec.phone        := l_d.get_string('phone');
+      l_ec.email        := l_d.get_string('email');
       insert into trip_emergency_contacts (employee, seq, name, relationship, phone, email)
-      values (l_user, i + 1, l_d.get_string('name'), l_d.get_string('relationship'), l_d.get_string('phone'), l_d.get_string('email'));
+      values (l_user, i + 1, l_ec.name, l_ec.relationship, l_ec.phone, l_ec.email);
     end loop;
 
     l_out.put('trip_id', l_id);
@@ -527,11 +554,15 @@ create or replace package body fc_demo_trips as
     l_res  json_object_t := json_object_t();
     l_out  json_object_t := json_object_t();
     l_n    pls_integer;
+    -- values for the UPDATE: no method calls inside SQL
+    l_wf   trips.workflow_id%type := l_s.get_number('workflow_id');
+    l_id   trips.trip_id%type     := l_s.get_number('trip_id');
+    l_user trips.employee%type    := l_p.get_string('appUser');
   begin
     update trips
-       set status = 'PENDING_APPROVAL', workflow_id = l_s.get_number('workflow_id'), updated_at = systimestamp
-     where trip_id = l_s.get_number('trip_id')
-       and employee = l_p.get_string('appUser')
+       set status = 'PENDING_APPROVAL', workflow_id = l_wf, updated_at = systimestamp
+     where trip_id = l_id
+       and employee = l_user
        and status = 'SAVED';
     l_n := sql%rowcount;
     l_res.put('found', l_n = 1);

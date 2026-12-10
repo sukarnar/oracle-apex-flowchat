@@ -203,6 +203,7 @@ create or replace package body fc_kb as
     l_words  number := 200;
     l_over   number := 20;
     l_params varchar2(1000);
+    l_off    number;
     e_too_long exception;
     procedure done is begin if p_commit then commit; end if; end done;
   begin
@@ -247,13 +248,14 @@ create or replace package body fc_kb as
         l_data := l_c.get_clob('chunk_data');
         if l_data is not null and dbms_lob.getlength(l_data) > 0 then
           if p_max_chunks is not null and l_n >= p_max_chunks then raise e_too_long; end if;
-          l_head := heading_for(l_text, l_c.get_number('chunk_offset'), l_data);
+          l_off  := l_c.get_number('chunk_offset');
+          l_head := heading_for(l_text, l_off, l_data);
           -- the title and heading are embedded with the text: they carry much of a passage's meaning
           execute immediate 'select vector_embedding(' || l_model || ' using :t as data) from dual'
             into l_vec using to_clob(l_doc.title || case when l_head is not null then ' > ' || l_head end || chr(10)) || l_data;
           l_n := l_n + 1;
           insert into fc_kb_chunks (document_id, seq, heading, text, char_offset, embedding)
-          values (p_document_id, l_n, l_head, l_data, l_c.get_number('chunk_offset'), l_vec);
+          values (p_document_id, l_n, l_head, l_data, l_off, l_vec);
         end if;
       end loop;
       finish_doc(p_document_id, case when l_n > 0 then 'READY' else 'FAILED' end,
@@ -564,8 +566,17 @@ create or replace package body fc_kb as
     l_w    number         := nvl(to_number(jstr(l_def, 'chunkWords') default null on conversion error), 200);
     l_ov   number         := nvl(to_number(jstr(l_def, 'chunkOverlap') default null on conversion error), 20);
     l_n    pls_integer;
+    -- values for the SQL below: private functions (jstr) can't be called inside SQL statements
+    l_title fc_kb_collections.title%type;
+    l_desc  fc_kb_collections.description%type;
+    l_roles fc_kb_collections.access_roles%type;
+    l_on    fc_kb_collections.enabled%type;
   begin
     if l_def is null then invalid('the collection definition is missing.'); end if;
+    l_title := substr(trim(jstr(l_def, 'title')), 1, 200);
+    l_desc  := substr(jstr(l_def, 'description'), 1, 4000);
+    l_roles := substr(regexp_replace(trim(jstr(l_def, 'roles')), '[[:space:]]*,[[:space:]]*', ','), 1, 1000);
+    l_on    := case when jstr(l_def, 'enabled') = 'false' then 'N' else 'Y' end;
     if not regexp_like(l_id, '^[a-z][a-z0-9_]{0,99}$') then invalid('the id must start with a letter and use a-z, 0-9 and _.'); end if;
     if trim(jstr(l_def, 'title')) is null then invalid('the title is required.'); end if;
     if l_w not between 50 and 1000 then invalid('words per chunk must be 50 to 1000.'); end if;
@@ -574,15 +585,12 @@ create or replace package body fc_kb as
     if l_n > 0 and jstr(p_in, 'isNew') = 'true' then raise_application_error(-20052, 'EXISTS: a collection "' || l_id || '" already exists.'); end if;
     if l_n = 0 then
       insert into fc_kb_collections (collection_id, title, description, access_roles, chunk_words, chunk_overlap, search_mode, enabled, created_by)
-      values (l_id, substr(trim(jstr(l_def, 'title')), 1, 200), substr(jstr(l_def, 'description'), 1, 4000),
-              substr(regexp_replace(trim(jstr(l_def, 'roles')), '[[:space:]]*,[[:space:]]*', ','), 1, 1000),
-              l_w, l_ov, l_mode, case when jstr(l_def, 'enabled') = 'false' then 'N' else 'Y' end, p_user);
+      values (l_id, l_title, l_desc, l_roles, l_w, l_ov, l_mode, l_on, p_user);
     else
       update fc_kb_collections
-         set title = substr(trim(jstr(l_def, 'title')), 1, 200), description = substr(jstr(l_def, 'description'), 1, 4000),
-             access_roles = substr(regexp_replace(trim(jstr(l_def, 'roles')), '[[:space:]]*,[[:space:]]*', ','), 1, 1000),
+         set title = l_title, description = l_desc, access_roles = l_roles,
              chunk_words = l_w, chunk_overlap = l_ov, search_mode = l_mode,
-             enabled = case when jstr(l_def, 'enabled') = 'false' then 'N' else 'Y' end, updated_at = systimestamp
+             enabled = l_on, updated_at = systimestamp
        where collection_id = l_id;
     end if;
   end save_collection;
@@ -606,6 +614,7 @@ create or replace package body fc_kb as
     l_id  number;
     l_r   json_object_t := json_object_t();
     l_b64 clob;
+    l_cid fc_kb_collections.collection_id%type;
     procedure admin_only is
     begin
       if nvl(p_is_admin, 'N') <> 'Y' then
@@ -626,7 +635,8 @@ create or replace package body fc_kb as
         return list_all(p_is_admin);
       when 'kbDeleteCollection' then
         admin_only;
-        delete from fc_kb_collections where collection_id = jstr(l_in, 'id');
+        l_cid := jstr(l_in, 'id');
+        delete from fc_kb_collections where collection_id = l_cid;
         return list_all(p_is_admin);
       when 'kbUpload' then
         admin_only;

@@ -15,6 +15,7 @@ create or replace package body fc_demo_expenses as
     l_lines json_array_t  := l_slots.get_array('lines');
     l_file  json_object_t := l_slots.get_object('receipt');
     l_sid   varchar2(32)  := l_p.get_string('sessionId');
+    l_fid   varchar2(32)  := l_file.get_string('id');   -- for the SELECT: no method calls inside SQL
     l_total number := 0;
     l_bytes number;
     l_res   json_object_t := json_object_t();
@@ -26,7 +27,7 @@ create or replace package body fc_demo_expenses as
     -- The receipt's content is in FC_FILES; only this conversation's files can be read.
     select max(dbms_lob.getlength(content)) into l_bytes
       from fc_files
-     where file_id = l_file.get_string('id') and session_id = l_sid;
+     where file_id = l_fid and session_id = l_sid;
     if l_bytes is null then
       l_res.put('ok', false);
       l_res.put('message', 'The receipt is missing. Please attach it again.');

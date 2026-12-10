@@ -33,6 +33,7 @@ create or replace package body fc_demo_verify as
     l_in   json_object_t := json_object_t.parse(p_payload);
     l_to   varchar2(320) := l_in.get_string('to');
     l_body varchar2(4000);
+    l_chan varchar2(20)  := l_in.get_string('channel');   -- values for the INSERT: no method calls inside SQL
     l_out  json_object_t := json_object_t();
   begin
     l_body := 'Your verification code is ' || l_in.get_string('code') ||
@@ -45,7 +46,7 @@ create or replace package body fc_demo_verify as
     --   apex_mail.push_queue;
     -- or call your SMS gateway with apex_web_service when channel = 'sms'.
     insert into fc_demo_outbox (channel, recipient, body)
-    values (l_in.get_string('channel'), l_to, l_body);
+    values (l_chan, l_to, l_body);
 
     l_out.put('ok', true);
     return l_out.to_clob;

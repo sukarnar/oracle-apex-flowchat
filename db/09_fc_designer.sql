@@ -344,6 +344,8 @@ create or replace package body fc_designer as
     v_ops    varchar2(100);
     v_upd    varchar2(1);
     v_mask   varchar2(20);
+    v_grp    varchar2(1);
+    v_agg    varchar2(1);
   begin
     if not regexp_like(nvl(l_id, '-'), '^[a-z][a-z0-9_]{0,99}$') then
       raise_application_error(-20050, 'INVALID: data source id must be lowercase letters, digits and _.');
@@ -400,14 +402,14 @@ create or replace package body fc_designer as
         v_ops   := nvl(jstr(l_f, 'ops'), 'eq');
         v_upd   := case when jbool(l_f, 'updatable') then 'Y' else 'N' end;
         v_mask  := jstr(l_f, 'mask');
+        v_grp   := case when jbool(l_f, 'groupable') then 'Y' else 'N' end;
+        v_agg   := case when jbool(l_f, 'aggregatable') and v_dtype = 'NUMBER' then 'Y' else 'N' end;
         if l_n > 0 and not column_exists(l_owner, l_obj, v_col) then
           l_warn.append('Column ' || v_col || ' (field ' || v_field || ') does not exist.');
         end if;
         insert into fc_data_source_fields (source_id, field, column_name, data_type, searchable, search_ops, updatable, mask,
                                            groupable, aggregatable)
-        values (l_id, v_field, v_col, v_dtype, v_srch, v_ops, v_upd, v_mask,
-                case when jbool(l_f, 'groupable') then 'Y' else 'N' end,
-                case when jbool(l_f, 'aggregatable') and v_dtype = 'NUMBER' then 'Y' else 'N' end);
+        values (l_id, v_field, v_col, v_dtype, v_srch, v_ops, v_upd, v_mask, v_grp, v_agg);
       end loop;
     end if;
 
