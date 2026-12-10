@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L1 · Your first flow · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L01">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-open-the-starting-flow">Part A · Open the starting flow</a><a href="#part-b-write-the-welcome">Part B · Write the welcome</a><a href="#part-c-add-the-two-questions">Part C · Add the two questions</a><a href="#part-d-add-the-summary-and-connect-everything">Part D · Add the summary and connect everything</a><a href="#part-e-test-it">Part E · Test it</a><a href="#part-f-check-your-work">Part F · Check your work</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 1 · Lab</div>
+      <h1>L1 · Your first flow</h1>
+      <div class="meta"><span class="pill">⏱ 30 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> build an <em>Equipment request</em> flow that greets the person, asks two questions, shows a summary and finishes with a message that uses the answers. You will keep extending this flow in Labs 2 and 3.</p>
+<p><strong>You will practise</strong> adding and connecting steps, Ask fields, <code>{{placeholders}}</code>, the Test tab and Export JSON.</p>
+<p><strong>Files:</strong> <code>training/labs/L01/start.json</code> (a two-step blank flow) · <code>solution.json</code></p>
+<h2 id="part-a-open-the-starting-flow">Part A · Open the starting flow</h2>
+<ol><li>Open the designer at http://localhost:8765/designer/index.html.</li><li>Click <strong>Open…</strong> and choose <code>training/labs/L01/start.json</code>. You see two steps, <em>welcome</em> (Message) and <em>done</em> (End), joined by a line.</li><li>Click empty canvas so nothing is selected. <strong>Properties</strong> now shows the flow's settings. Check that the <strong>Flow id</strong> is <code>equipment_request</code> and change the <strong>Name</strong> to <code>Equipment request</code>.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L01:0"> <span>The flow is open and its id is <code>equipment_request</code></span></label></li></ol>
+<h2 id="part-b-write-the-welcome">Part B · Write the welcome</h2>
+<ol><li>Click the <em>welcome</em> step.</li><li>In <strong>Properties</strong>, set <strong>Message</strong> to: <code>Hi! I'll help you request office equipment. It takes about a minute.</code></li></ol>
+<h2 id="part-c-add-the-two-questions">Part C · Add the two questions</h2>
+<ol><li>In the <strong>Add a step</strong> palette, click <strong>Ask</strong>. A new step appears on the canvas, already selected.</li><li>In <strong>Properties</strong>, set:</li></ol>
+<div class="tbl"><table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td>Node id</td><td><code>ask_name</code></td></tr><tr><td>Field (slot)</td><td><code>employee</code></td></tr><tr><td>Label</td><td><code>Your name</code></td></tr><tr><td>Question</td><td><code>First, what's your name?</code></td></tr><tr><td>Answer › Type</td><td>Text</td></tr></tbody></table></div>
+<ol><li>Add a second <strong>Ask</strong>:</li></ol>
+<div class="tbl"><table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td>Node id</td><td><code>ask_item</code></td></tr><tr><td>Field (slot)</td><td><code>item</code></td></tr><tr><td>Label</td><td><code>Item</code></td></tr><tr><td>Question</td><td><code>Thanks {{employee}}. What do you need?</code></td></tr></tbody></table></div>
+<aside class="callout tip"><div class="ct">Insert placeholders with one click</div><p>Under the Question box, the chips <code>{{employee}}</code>, <code>{{app_user}}</code> and so on insert a field at the cursor. A field shows up in the chips as soon as some step fills it.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L01:1"> <span>Two Ask steps exist with the fields <code>employee</code> and <code>item</code></span></label></li></ul>
+<h2 id="part-d-add-the-summary-and-connect-everything">Part D · Add the summary and connect everything</h2>
+<ol><li>Add a <strong>Summary</strong> step. Set <strong>Node id</strong> <code>review</code>, <strong>Intro text</strong> <code>Here's your request. Please check it:</code> and <strong>Confirm button label</strong> <code>Send request</code>.</li><li>Now connect the steps in this order: welcome → ask_name → ask_item → review → done. For each one, drag from the small dot (<strong>port</strong>) under a step onto the next step. You can also pick the target in <strong>Properties › Connections › Then go to</strong>.</li><li>The old line from <em>welcome</em> to <em>done</em> is replaced when you connect <em>welcome</em> to <em>ask_name</em>.</li><li>Select <em>done</em> and set its <strong>Closing message</strong> to: <code>Thanks {{employee}}! Your request for {{item}} is on its way.</code></li><li>Click <strong>Auto-layout</strong> to tidy the canvas.</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="text"><code>welcome ─► ask_name ─► ask_item ─► review ─► done</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L01:2"> <span>The <strong>Checklist</strong> tab shows <strong>0</strong> errors</span></label></li></ul>
+<h2 id="part-e-test-it">Part E · Test it</h2>
+<ol><li>Open the <strong>Test</strong> tab and click <strong>Restart test</strong>.</li><li>Answer <code>Priya Shah</code>, then <code>A second monitor</code>.</li><li>On the summary card, click <strong>Edit</strong> next to <em>Item</em>, change it to <code>A headset</code>, and see that you come straight back to the summary.</li><li>Click <strong>Send request</strong>. The closing message shows both answers.</li><li>Under the chat, <strong>Captured answers &amp; records</strong> shows the two fields. This is what a Submit connector would receive.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L01:3"> <span>The test conversation completes and the closing message says &quot;Thanks Priya Shah&quot;</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L01:4"> <span>Editing an answer on the summary returns to the summary</span></label></li></ol>
+<h2 id="part-f-check-your-work">Part F · Check your work</h2>
+<ol><li>Click <strong>Export JSON</strong>. Your browser downloads <code>equipment_request.json</code>.</li><li>In a terminal in the <code>flowchat</code> folder, run (with your own download path):</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L01 $HOME\Downloads\equipment_request.json</code></pre></div>
+<ol><li>Fix anything marked ✗ until it says <strong>PASS</strong>. Add <code>--verbose</code> to see the conversation the checker had.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L01:5"> <span>The checker says PASS</span></label></li></ol>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Look at the <strong>JSON</strong> tab. Find your two Ask steps and the <code>next</code> properties that connect them. Change a question there and click <strong>Apply</strong>.</li><li>Add <code>{{app_user}}</code> to the welcome message. In Test it shows a stand-in user, and in APEX the signed-in user.</li><li>Open <strong>Samples › Loan application</strong> to see a bigger flow (then re-open your exported file).</li></ul>
+<aside class="callout check"><div class="ct">What you should now know</div><p>A flow is a set of steps joined by ports. Ask steps fill fields, and any text can print a field with <code>{{field}}</code>. The Summary lets people correct answers without you building anything extra.</p></aside>
+    <footer class="pager"><a class="pn prev" href="../modules/m1-foundations.html"><small>← Previous</small>Module 1 · Foundations</a><a class="pn next" href="../labs/L02.html"><small>Next →</small>L2 · Input types and checks</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

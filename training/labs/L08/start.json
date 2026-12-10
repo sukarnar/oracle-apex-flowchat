@@ -1,0 +1,91 @@
+{
+  "flowId": "leave_request",
+  "version": 1,
+  "name": "Leave request",
+  "start": "ask_type",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "ask_type",
+      "type": "ask",
+      "slot": "leave_type",
+      "label": "Leave type",
+      "prompt": "Which type of leave?",
+      "input": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "ANNUAL",
+            "label": "Annual leave"
+          },
+          {
+            "value": "SICK",
+            "label": "Sick leave"
+          },
+          {
+            "value": "UNPAID",
+            "label": "Unpaid leave"
+          }
+        ]
+      },
+      "next": "ask_from"
+    },
+    {
+      "id": "ask_from",
+      "type": "ask",
+      "slot": "start_date",
+      "label": "First day",
+      "prompt": "What is your first day off?",
+      "input": {
+        "kind": "date",
+        "minDate": "today"
+      },
+      "next": "ask_days"
+    },
+    {
+      "id": "ask_days",
+      "type": "ask",
+      "slot": "days",
+      "label": "Working days",
+      "prompt": "How many working days?",
+      "input": {
+        "kind": "number",
+        "min": 0.5,
+        "max": 25
+      },
+      "next": "ask_reason"
+    },
+    {
+      "id": "ask_reason",
+      "type": "ask",
+      "slot": "reason",
+      "label": "Reason",
+      "prompt": "Anything your manager should know? (optional)",
+      "input": {
+        "kind": "text",
+        "required": false,
+        "maxLength": 200
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your leave request:",
+      "confirmLabel": "Send to my manager",
+      "next": "submit"
+    },
+    {
+      "id": "submit",
+      "type": "submit",
+      "connector": "leave_submit",
+      "onSuccess": "done",
+      "onError": "review"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Request {{reference}} is with your manager."
+    }
+  ]
+}

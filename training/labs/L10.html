@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L10 · Ready for production · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L10">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-bind-to-page-items">Part A · Bind to page items</a><a href="#part-b-protect-personal-data">Part B · Protect personal data</a><a href="#part-c-resume-and-debug">Part C · Resume and debug</a><a href="#part-d-draft-publish-version-database-mode">Part D · Draft, publish, version (database mode)</a><a href="#part-e-package-and-import">Part E · Package and import</a><a href="#optional-on-a-real-apex-page">Optional · On a real APEX page</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 4 · Lab</div>
+      <h1>L10 · Ready for production</h1>
+      <div class="meta"><span class="pill">⏱ 60 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> take the <em>Branch appointment</em> flow from Lab 4 and make it production-ready. Bind it to page items, protect personal data, add a resume text and turn debug off. Then save a draft, publish, publish a second version and move it with a package, using the designer in <strong>database mode</strong>.</p>
+<p><strong>You will practise</strong> bindings, PII settings, resume, publishing and versions, and package export and import.</p>
+<p><strong>Files:</strong> <code>training/labs/L10/start.json</code> (the L4 solution) · <code>solution.json</code></p>
+<aside class="callout note"><div class="ct">Two designer pages in this lab</div><p>Parts A to C use the normal designer (file mode). Parts D and E use <strong>http://localhost:8765/tests/apex-designer-db-test.html</strong>: the same designer, connected to a simulated <code>FC_DESIGNER</code> back end that runs in your browser, with flows, versions, registries and conversations. Its <strong>Reset fake database</strong> button puts everything back.</p></aside>
+<h2 id="part-a-bind-to-page-items">Part A · Bind to page items</h2>
+<ol><li>Open <code>training/labs/L10/start.json</code> in the designer.</li><li>Click empty canvas to see the flow settings. Under <strong>Form bindings</strong>, add one row per field (fields that an Ask fills can also be bound on the Ask, under <em>Form binding › APEX item</em>):</li></ol>
+<div class="tbl"><table><thead><tr><th>Field</th><th>APEX item</th></tr></thead><tbody><tr><td><code>email</code></td><td><code>P20_EMAIL</code></td></tr><tr><td><code>customer_name</code></td><td><code>P20_CUSTOMER_NAME</code></td></tr><tr><td><code>branch</code></td><td><code>P20_BRANCH</code></td></tr><tr><td><code>visit_date</code></td><td><code>P20_VISIT_DATE</code></td></tr><tr><td><code>reference</code></td><td><code>P20_REFERENCE</code></td></tr></tbody></table></div>
+<aside class="callout tip"><div class="ct">Date items</div><p>Give date page items the format mask <code>YYYY-MM-DD</code>, which is the format FlowChat uses for dates.</p></aside>
+<h2 id="part-b-protect-personal-data">Part B · Protect personal data</h2>
+<ol><li>On <strong>ask_email</strong>, under <strong>In logs</strong>, choose <strong>Redact it (PII)</strong>.</li><li><code>customer_name</code> comes from the lookup, so no Ask step can be marked. In the flow settings, add it to <strong>PII answers</strong>.</li><li>Open the <strong>JSON</strong> tab and check <code>&quot;pii&quot;: true</code> on ask_email and <code>&quot;piiSlots&quot;: [&quot;customer_name&quot;]</code> on the flow.</li></ol>
+<h2 id="part-c-resume-and-debug">Part C · Resume and debug</h2>
+<ol><li>In the flow settings, set <strong>Resume message</strong> to <code>Welcome back! Your answers are still here, so let us carry on.</code></li><li>Make sure <strong>Debug logging</strong> is <strong>off</strong>.</li><li><strong>Export JSON</strong> and run the checker:</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L10 $HOME\Downloads\branch_appointment.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L10:0"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="part-d-draft-publish-version-database-mode">Part D · Draft, publish, version (database mode)</h2>
+<ol><li>Open <strong>http://localhost:8765/tests/apex-designer-db-test.html</strong> and click <strong>Reset fake database</strong>.</li><li>Click <strong>Open…</strong> and then <strong>Open a file instead…</strong>, and choose your exported <code>branch_appointment.json</code>. The status pill says <em>Not in database</em>.</li><li>Click <strong>Save draft</strong>. The pill says <strong>Draft v1</strong>.</li><li>Click <strong>Publish</strong>. The pill says <strong>Published v1</strong>.</li><li>Change the welcome message, then <strong>Save draft</strong> and <strong>Publish</strong> again. Open <strong>Open…</strong>: the flow shows v2 as live, and v1 is retired.</li></ol>
+<aside class="callout warn"><div class="ct">Publishing checks the flow</div><p>If Publish refuses, look at the Checklist. In database mode it also flags connectors that aren't registered in <code>FC_CONNECTORS</code> and data sources that aren't saved. That's the same check the real server runs.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L10:1"> <span>The flow is published as v2, and v1 is retired</span></label></li></ul>
+<h2 id="part-e-package-and-import">Part E · Package and import</h2>
+<ol><li>Click <strong>Package…</strong>, choose <strong>Export</strong>, tick <code>branch_appointment</code> and download the <code>.fcpkg.json</code> file.</li><li>Open it in an editor. Find:<ul><li>the flow;</li><li>the lookup lists <code>countries</code> and <code>branches</code> (with their SQL);</li><li>the <code>requires</code> / <code>setup</code> lists, which name the connectors the target must have;</li><li>that <strong>no secrets</strong> are in it.</li></ul></li><li>Simulate the target environment: click <strong>Reset fake database</strong>, then <strong>Package… › Import</strong> and choose the file. Read the plan: each item is <em>new</em>, <em>same</em> or <em>changed</em>. Click <strong>Import</strong>.</li><li>Open the flow. It arrived as a <strong>draft</strong>, so nothing changed for running conversations until you publish.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L10:2"> <span>I can explain why the import arrives as a draft and what the package does not contain</span></label></li></ol>
+<h2 id="optional-on-a-real-apex-page">Optional · On a real APEX page</h2>
+<ol><li>Create page 20 with a form region holding the items above, and a <strong>FlowChat Chat</strong> region with <strong>Flow</strong> <code>branch_appointment</code> and <strong>Keep Conversation</strong> <em>Browser Tab</em>.</li><li>Run the page and answer two questions, then reload the page. You see your resume text, and the items are filled again.</li><li>Finish a conversation, then in SQL Workshop look at the events: the email shows as <code>[redacted]</code>.</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="sql"><code>select direction, node_id, dbms_lob.substr(payload, 300, 1) payload
+  from fc_events where session_id = (select max(session_id) keep (dense_rank last order by created_at) from fc_sessions)
+ order by event_id;</code></pre></div>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Pin the region to <strong>Version 1</strong> and see that conversations use v1 even though v2 is live.</li><li>Add a <strong>context variable</strong> <code>branch_hint</code> (flow settings) and pass it from the page with <strong>Context</strong> <code>branch_hint:P20_BRANCH_HINT</code>.</li><li>Use the designer's <strong>SQL</strong> button to download a publish script, and compare it with the package.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../modules/m4-operations.html"><small>← Previous</small>Module 4 · Operations</a><a class="pn next" href="../labs/L11.html"><small>Next →</small>L11 · Read Activity and fix the drop-off</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

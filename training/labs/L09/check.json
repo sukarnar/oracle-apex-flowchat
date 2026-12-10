@@ -1,0 +1,202 @@
+{
+  "title": "An agent with a tool and a skill",
+  "mocks": {
+    "connectors": {
+      "leave_submit": {
+        "ok": true,
+        "slots": {
+          "reference": "LV-4410"
+        }
+      }
+    },
+    "tools": {
+      "get_leave_balance": {
+        "description": "Leave balance in days",
+        "reply": {
+          "annual": 12,
+          "sick": 5
+        }
+      }
+    },
+    "skills": {
+      "leave_policy": "Annual leave needs 2 weeks notice for more than 5 days."
+    },
+    "agent": {
+      "agent": [
+        {
+          "tool": "get_leave_balance",
+          "args": {
+            "type": "annual"
+          }
+        },
+        {
+          "tool": "ask_user",
+          "args": {
+            "question": "You have 12 days of annual leave. What type of leave do you need?",
+            "field": "leave_type"
+          }
+        },
+        {
+          "tool": "ask_user",
+          "args": {
+            "question": "What is your first day off?",
+            "field": "start_date"
+          }
+        },
+        {
+          "tool": "ask_user",
+          "args": {
+            "question": "How many working days?",
+            "field": "days"
+          }
+        },
+        {
+          "tool": "finish",
+          "args": {
+            "fields": {},
+            "message": "All set. Please check and submit."
+          }
+        }
+      ]
+    }
+  },
+  "requires": [
+    {
+      "type": "agent",
+      "provider": true,
+      "why": "Has an Agent step with a model provider"
+    },
+    {
+      "type": "agent",
+      "goal": true,
+      "why": "The agent has a task (goal)"
+    },
+    {
+      "type": "agent",
+      "tools": [
+        "get_leave_balance"
+      ],
+      "why": "It may use the get_leave_balance tool"
+    },
+    {
+      "type": "agent",
+      "skills": [
+        "leave_policy"
+      ],
+      "why": "It may read the leave_policy skill"
+    },
+    {
+      "type": "agent",
+      "outputs.length": 3,
+      "why": "It fills three fields: leave_type, start_date, days"
+    },
+    {
+      "type": "agent",
+      "exits.length": 1,
+      "why": "It has an exit to HR"
+    },
+    {
+      "type": "agent",
+      "onError": true,
+      "why": "Its error port is connected"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "the scripted agent collects the fields and the request is submitted",
+      "steps": [
+        {
+          "say": "Annual"
+        },
+        {
+          "say": "2030-06-03"
+        },
+        {
+          "say": "3"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "leave_type": "annual",
+          "days": 3,
+          "start_date": "2030-06-03"
+        },
+        "text": [
+          "12 days",
+          "LV-4410"
+        ]
+      },
+      "hint": "Agent finished → Summary → Submit → End. Output names must be leave_type, start_date, days; leave_type a choice of annual/sick/unpaid."
+    },
+    {
+      "name": "answers are checked like any question (40 days is refused)",
+      "steps": [
+        {
+          "say": "Annual"
+        },
+        {
+          "say": "2030-06-03"
+        },
+        {
+          "say": "40"
+        }
+      ],
+      "expect": {
+        "status": "in_progress",
+        "slots": {
+          "days": null
+        }
+      }
+    },
+    {
+      "name": "the exit to HR",
+      "mocks": {
+        "agent": {
+          "agent": [
+            {
+              "tool": "handoff",
+              "args": {
+                "exit": "talk_to_hr",
+                "message": "I'll pass you to HR."
+              }
+            }
+          ]
+        }
+      },
+      "steps": [],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "extension 4400"
+        ]
+      },
+      "hint": "Exit name talk_to_hr → an End that mentions extension 4400."
+    },
+    {
+      "name": "when the agent gives up, the error path is used",
+      "mocks": {
+        "agent": {
+          "agent": [
+            {
+              "tool": "give_up",
+              "args": {
+                "reason": "cannot help"
+              }
+            }
+          ]
+        }
+      },
+      "steps": [],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "leave form"
+        ]
+      }
+    }
+  ]
+}

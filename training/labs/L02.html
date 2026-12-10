@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L2 · Input types and checks · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L02">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-tighten-the-name">Part A · Tighten the name</a><a href="#part-b-email">Part B · Email</a><a href="#part-c-choice">Part C · Choice</a><a href="#part-d-number-date-and-pattern">Part D · Number, Date and pattern</a><a href="#part-e-an-optional-question">Part E · An optional question</a><a href="#part-f-break-it-on-purpose">Part F · Break it on purpose</a><a href="#part-g-check">Part G · Check</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 1 · Lab</div>
+      <h1>L2 · Input types and checks</h1>
+      <div class="meta"><span class="pill">⏱ 45 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> make the equipment request collect clean data. Use the right input type for each question, add limits, a pattern check and an optional question, and see each check refuse bad answers.</p>
+<p><strong>You will practise</strong> Email, Choice, Number, Date, Min/Max, a regex validator, error messages and optional questions.</p>
+<p><strong>Files:</strong> <code>training/labs/L02/start.json</code> (the L1 solution) · <code>solution.json</code></p>
+<h2 id="part-a-tighten-the-name">Part A · Tighten the name</h2>
+<p>Open <code>training/labs/L02/start.json</code> (or keep your L1 flow). Select <strong>ask_name</strong> and under <strong>Answer</strong> set <strong>Min length</strong> <code>2</code>, <strong>Max length</strong> <code>80</code> and <strong>Placeholder</strong> <code>First and last name</code>.</p>
+<h2 id="part-b-email">Part B · Email</h2>
+<ol><li>Add an <strong>Ask</strong> between <em>ask_name</em> and <em>ask_item</em>. To do this, drag the <em>ask_name</em> port onto the new step, then the new step's port onto <em>ask_item</em>.</li><li>Set <strong>Node id</strong> <code>ask_email</code>, <strong>Field</strong> <code>email</code>, <strong>Label</strong> <code>Email</code>, <strong>Question</strong> <code>Thanks {{employee}}. Which email should we send updates to?</code>, <strong>Type</strong> Email and <strong>Placeholder</strong> <code>name@company.com</code>.</li><li>Move the greeting out of <em>ask_item</em>: change its question to <code>What do you need?</code>.</li></ol>
+<h2 id="part-c-choice">Part C · Choice</h2>
+<p>Select <strong>ask_item</strong>, set <strong>Type</strong> to <strong>Choice</strong> and add these options (value · label):</p>
+<div class="tbl"><table><thead><tr><th>Value</th><th>Label</th></tr></thead><tbody><tr><td><code>LAPTOP</code></td><td>Laptop</td></tr><tr><td><code>MONITOR</code></td><td>Monitor</td></tr><tr><td><code>HEADSET</code></td><td>Headset</td></tr><tr><td><code>KEYBOARD</code></td><td>Keyboard and mouse</td></tr></tbody></table></div>
+<aside class="callout note"><div class="ct">Value or label?</div><p>People see the label. The field stores the <strong>value</strong> (<code>MONITOR</code>), and that's what a Condition or your PL/SQL compares with, and what <code>{{item}}</code> prints in a message. The summary shows the label. Use stable codes as values.</p></aside>
+<h2 id="part-d-number-date-and-pattern">Part D · Number, Date and pattern</h2>
+<p>Add three more Ask steps after <em>ask_item</em>, chained one after the other:</p>
+<div class="tbl"><table><thead><tr><th>Node id</th><th>Field</th><th>Label</th><th>Question</th><th>Answer settings</th></tr></thead><tbody><tr><td><code>ask_qty</code></td><td><code>quantity</code></td><td>Quantity</td><td><code>How many?</code></td><td>Type Number, Minimum <code>1</code>, Maximum <code>10</code></td></tr><tr><td><code>ask_date</code></td><td><code>needed_by</code></td><td>Needed by</td><td><code>When do you need it by?</code></td><td>Type Date, Earliest <code>today</code></td></tr><tr><td><code>ask_cc</code></td><td><code>cost_centre</code></td><td>Cost centre</td><td><code>Which cost centre pays for it? (for example CC-1234)</code></td><td>Type Text, Placeholder <code>CC-1234</code></td></tr></tbody></table></div>
+<p>Then:</p>
+<ol><li>On <strong>ask_qty</strong>, open <strong>Advanced: messages &amp; behaviour</strong> and set <strong>Too large / long message</strong> to <code>Orders of more than 10 go through Purchasing.</code></li><li>On <strong>ask_date</strong>, set <strong>Too small / short message</strong> to <code>That date has passed. Please choose today or later.</code></li><li>On <strong>ask_cc</strong>, under <strong>Extra checks</strong>, click <strong>+ Pattern</strong>, enter <code>^CC-[0-9]{4}$</code> and set <strong>Error message</strong> to <code>A cost centre looks like CC- and four digits, for example CC-1234.</code></li></ol>
+<aside class="callout tip"><div class="ct">Regex patterns must match the whole answer</div><p>Start with <code>^</code> and end with <code>$</code>, otherwise <code>xxCC-1234yy</code> would pass.</p></aside>
+<h2 id="part-e-an-optional-question">Part E · An optional question</h2>
+<ol><li>Add <strong>ask_notes</strong>: field <code>notes</code>, label <code>Notes</code>, question <code>Anything else we should know? (optional)</code>, Type Text, Max length <code>300</code>.</li><li>Untick <strong>Required</strong>. In the chat, an optional question gets a <strong>Skip</strong> button.</li><li>Connect <em>ask_notes</em> → <em>review</em>.</li><li>Change the End text to <code>Thanks {{employee}}! We'll email {{email}} with updates on your request.</code></li><li class="cp"><label><input type="checkbox" data-cp="labs/L02:0"> <span>The Checklist shows 0 errors</span></label></li></ol>
+<h2 id="part-f-break-it-on-purpose">Part F · Break it on purpose</h2>
+<p>In the <strong>Test</strong> tab, try each of these and note the message you get:</p>
+<div class="tbl"><table><thead><tr><th>Question</th><th>Type this</th><th>Expect</th></tr></thead><tbody><tr><td>Email</td><td><code>priya at example</code></td><td>&quot;doesn't look like a valid email&quot;</td></tr><tr><td>Item</td><td><code>3</code></td><td>Accepted as the 3rd option (Headset)</td></tr><tr><td>Quantity</td><td><code>11</code></td><td>Your Purchasing message</td></tr><tr><td>Quantity</td><td><code>two</code></td><td>&quot;I need a number here…&quot;</td></tr><tr><td>Needed by</td><td><code>2020-01-01</code></td><td>Your &quot;date has passed&quot; message</td></tr><tr><td>Needed by</td><td><code>tomorrow</code></td><td>Accepted and stored as a date</td></tr><tr><td>Cost centre</td><td><code>1234</code></td><td>Your pattern message</td></tr><tr><td>Notes</td><td><em>(Skip)</em></td><td>Accepted, and Notes doesn't appear on the summary</td></tr></tbody></table></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L02:1"> <span>Every bad answer is refused with a clear message, and the question is asked again</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L02:2"> <span>The summary shows <code>Monitor</code> (the label) while the captured answers show <code>MONITOR</code></span></label></li></ul>
+<h2 id="part-g-check">Part G · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L02 $HOME\Downloads\equipment_request.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L02:3"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Show the item options as a list instead of buttons: <strong>Show as › List</strong>. Lists suit long option sets.</li><li>Add a <strong>Note</strong> (Advanced) to <em>ask_cc</em>: <code>Ask your manager if you don't know it.</code> with style Tip.</li><li>Add a <strong>Server check</strong> to <em>ask_email</em> with connector <code>check_email</code>. In the Test tab <em>Mocks</em>, switch its mock between Accept and Reject. Module 2 explains server checks.</li></ul>
+<aside class="callout check"><div class="ct">What you should now know</div><p>The input type does the parsing (25k, tomorrow, option numbers). Kind rules and validators refuse bad answers with your messages. Optional questions get Skip. Choices store values and show labels.</p></aside>
+    <footer class="pager"><a class="pn prev" href="../labs/L01.html"><small>← Previous</small>L1 · Your first flow</a><a class="pn next" href="../labs/L03.html"><small>Next →</small>L3 · Branches, menus and corrections</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

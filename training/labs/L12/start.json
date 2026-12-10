@@ -1,0 +1,20 @@
+{
+  "flowId": "trip_preapproval",
+  "version": 1,
+  "name": "Business trip pre-approval",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! Let's get your business trip pre-approved.",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "All done, thank you!"
+    }
+  ]
+}

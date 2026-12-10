@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L5 · Find, change and save a record · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L05">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-look-at-the-data-source">Part A · Look at the data source</a><a href="#part-b-find-the-application">Part B · Find the application</a><a href="#part-c-change-fields">Part C · Change fields</a><a href="#part-d-review-and-save">Part D · Review and save</a><a href="#part-e-test-the-rules">Part E · Test the rules</a><a href="#part-f-check">Part F · Check</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 2 · Lab</div>
+      <h1>L5 · Find, change and save a record</h1>
+      <div class="meta"><span class="pill">⏱ 60 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> let applicants update their own loan application by chatting. Find it by email, pick one when there are several, change the phone, date or amount (the amount only while the application is new), review the changes and save safely.</p>
+<p><strong>You will practise</strong> data sources, Find record (criteria, cards, found/not found), Change fields (field checks, <em>Editable when</em>), the summary <em>changes</em> mode and Save changes (conflicts).</p>
+<p><strong>Files:</strong> <code>training/labs/L05/start.json</code> · <code>solution.json</code> · data source <code>loan_apps</code> (built into the designer)</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="text"><code>hello ─► ask_email ─► find_app ─┬─ found ─────► change ─┬─ done ───────► review (changes) ─► save ─┬─ saved ─────► done
+                                ├─ not found ─► try_again ─► ask_email                            ├─ conflict ──► review
+                                └─ cancelled ─► try_again └─ no changes ─► unchanged              └─ forbidden ─► denied</code></pre></div>
+<h2 id="part-a-look-at-the-data-source">Part A · Look at the data source</h2>
+<ol><li>Open <code>training/labs/L05/start.json</code>.</li><li>Open the <strong>Data</strong> tab and select <strong>loan_apps</strong>. Note:<ul><li><strong>searchable</strong> fields: <code>reference</code>, <code>email</code> (operator <em>equals</em>);</li><li><strong>updatable</strong> fields: <code>amount</code>, <code>phone</code>, <code>start_date</code>, <code>contact_ok</code>;</li><li>the version column (used to detect conflicts) and the <code>phone</code> mask <em>last4</em>;</li><li>the 3 sample rows: Jane Doe has <strong>two</strong> applications, Raj Kumar one.</li></ul></li></ol>
+<aside class="callout note"><div class="ct">Where this lives in production</div><p><code>FC_DATA_SOURCES</code> and <code>FC_DATA_SOURCE_FIELDS</code> (see <code>db/06_demo_data_source.sql</code>). The updatable flags are the server's whitelist: no flow can change a field that isn't updatable there.</p></aside>
+<h2 id="part-b-find-the-application">Part B · Find the application</h2>
+<ol><li>Add a <strong>Find record</strong> step <code>find_app</code> after <em>ask_email</em>: <strong>Data source</strong> <code>loan_apps</code>, <strong>Record alias</strong> <code>app</code>.</li><li><strong>+ Add criterion</strong>: field <code>email</code>, operator <em>equals</em>, value from the answer <code>email</code>.</li><li>Set <strong>Max results</strong> to <code>5</code>.</li><li>Set the card <strong>title</strong> to <code>{{reference}} · {{purpose}}</code> and the <strong>subtitle</strong> to <code>Status {{status}} · phone {{phone}}</code>.</li><li>Set the prompts:<ul><li>many: <code>I found {{count}} applications for {{email}}. Which one?</code></li><li>none: <code>I couldn't find an application for that email.</code></li><li>found: <code>Found application {{app.reference}}.</code></li></ul></li><li>Add a Message <code>try_again</code> (<code>Let's try again with the email you used when you applied.</code>) that goes back to <em>ask_email</em>. Connect <strong>not found</strong> and <strong>none of these</strong> to it.</li></ol>
+<aside class="callout try"><div class="ct">Test the search</div><p><code>jane.doe@example.com</code> shows two cards, and the phone shows only its last 4 digits. <code>raj.kumar@example.com</code> loads the record straight away. <code>nobody@example.com</code> goes back to the email question.</p></aside>
+<h2 id="part-c-change-fields">Part C · Change fields</h2>
+<ol><li>Add a <strong>Change fields</strong> step <code>change</code>: <strong>Record</strong> <code>app</code>, <strong>Card title</strong> <code>Application {{app.reference}}</code>, <strong>Prompt</strong> <code>What would you like to change?</code>.</li><li><strong>+ Add field</strong> three times:</li></ol>
+<div class="tbl"><table><thead><tr><th>Source field</th><th>Label</th><th>Answer</th><th>Extra</th></tr></thead><tbody><tr><td><code>phone</code></td><td>Phone</td><td>Text</td><td>Pattern <code>^\+?[0-9 ()-]{7,20}$</code>, message <code>That doesn't look like a phone number.</code></td></tr><tr><td><code>start_date</code></td><td>Funds needed by</td><td>Date, Earliest <code>today</code></td><td></td></tr><tr><td><code>amount</code></td><td>Loan amount</td><td>Number, 1000 to 500000, prefix <code>$</code></td><td><strong>Lock</strong> (Editable when): <code>app.status</code> <code>=</code> <code>NEW</code>. Locked message <code>The amount can't change once the application is under review.</code></td></tr></tbody></table></div>
+<ol><li>Connect <em>found</em> (from find_app) → <strong>change</strong>.</li></ol>
+<h2 id="part-d-review-and-save">Part D · Review and save</h2>
+<ol><li>Add a <strong>Summary</strong> <code>review</code>: <strong>Shows</strong> <em>Changes to a record: old → new</em>, <strong>Record</strong> <code>app</code>, <strong>Confirm button label</strong> <code>Save changes</code>.</li><li>Add <strong>Save changes</strong> <code>save</code> with <strong>Record</strong> <code>app</code>.</li><li>Add three End steps:<ul><li><code>done</code>: <code>Saved! Application {{app.reference}} is up to date.</code></li><li><code>unchanged</code>: <code>No changes were made to {{app.reference}}.</code></li><li><code>denied</code>: <code>Sorry, this application can't be changed online. Please call us.</code></li></ul></li><li>Connect:<ul><li>change <em>done</em> → review, and change <em>no changes</em> → unchanged;</li><li>review → save;</li><li>save <em>saved</em> → done, <em>conflict</em> → review, <em>forbidden</em> → denied, <em>error</em> → review.</li></ul></li><li class="cp"><label><input type="checkbox" data-cp="labs/L05:0"> <span>Checklist: 0 errors</span></label></li></ol>
+<h2 id="part-e-test-the-rules">Part E · Test the rules</h2>
+<ol><li>Jane → pick <strong>LN-01041</strong> → change the phone → <strong>Done</strong>. The summary shows old → new. Click <strong>Save changes</strong> to see the saved message.</li><li>Jane → pick <strong>LN-00988</strong> (approved) → try <strong>Loan amount</strong>. It is refused with your locked message.</li><li>Raj → <strong>Done</strong> straight away. You get the <em>unchanged</em> message.</li><li>Type <code>12</code> as a phone number and it is refused by your pattern.</li></ol>
+<aside class="callout note"><div class="ct">Conflicts</div><p>If someone else changes the row between loading and saving, Save changes goes to <em>conflict</em>. The latest values are reloaded with the person's edits on top, and the summary shows again. You can't easily trigger this in file mode. In APEX, update the row in SQL Workshop while a conversation is on the summary, then confirm.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L05:1"> <span>An approved application's amount can't be changed</span></label></li></ul>
+<h2 id="part-f-check">Part F · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L05 $HOME\Downloads\update_loan.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L05:2"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Add an optional second criterion: an Ask for the reference (Required off), with the criterion marked <strong>Optional: skip it when the value is empty</strong>.</li><li>Make <code>contact_ok</code> changeable as Yes/No.</li><li>Compare your flow with <strong>Samples › Update application</strong>, and with <strong>Update (public page)</strong>, which adds a Verify step and a row filter so people can only find their own rows.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../labs/L04.html"><small>← Previous</small>L4 · Lookup lists, connectors and submit</a><a class="pn next" href="../labs/L06.html"><small>Next →</small>L6 · Call a REST API</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

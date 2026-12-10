@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APEX setup for the course · FlowChat developer course</title>
+<link rel="stylesheet" href="assets/training.css">
+</head>
+<body data-page="apex-setup">
+<header class="top">
+  <a class="brand" href="index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="index.html">Home</a><a href="setup.html">Setup</a><a href="modules/m1-foundations.html">Module 1</a><a href="modules/m2-data.html">Module 2</a><a href="modules/m3-ai.html">Module 3</a><a href="modules/m4-operations.html">Module 4</a><a href="labs/index.html">Labs</a><a href="quick-reference.html">Reference</a><a href="quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#1-database-objects">1. Database objects</a><a href="#2-application-and-plug-ins">2. Application and plug-ins</a><a href="#3-shared-workspace-etiquette">3. Shared workspace etiquette</a><a href="#4-optional-rest-l6">4. Optional: REST (L6)</a><a href="#5-optional-a-model-l8-l9">5. Optional: a model (L8, L9)</a><a href="#6-check-before-the-course">6. Check before the course</a><a href="#after-the-course">After the course</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">For instructors</div>
+      <h1>APEX setup for the course</h1>
+      
+    </div>
+    <p>Every lab works in the browser alone. This page is only for the <strong>optional APEX parts</strong>: real connectors, real lookup lists, a real model, a chat region on a page, and the real Activity tab. Do this once per training workspace, about an hour before the course.</p>
+<h2 id="1-database-objects">1. Database objects</h2>
+<p>Connected as the workspace's parsing schema (for example <code>FC_TRAIN</code>):</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="sql"><code>-- once, as ADMIN or SYS
+grant execute on sys.dbms_crypto to fc_train;
+grant create job to fc_train;          -- only for the Retention nightly job</code></pre></div>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>cd db
+sql fc_train/&lt;password&gt;@&lt;db&gt; &quot;@install.sql&quot;</code></pre></div>
+<p><code>install.sql</code> creates the tables and packages and seeds the sample flows. It includes the demo scripts below, except <code>16_seed_agent_demo.sql</code>: run that one yourself after the install if you teach L9 with a real model.</p>
+<div class="tbl"><table><thead><tr><th>Script</th><th>Used in</th></tr></thead><tbody><tr><td><code>05_demo_connectors.sql</code></td><td>L4: <code>check_email</code>, <code>lookup_customer</code>, <code>create_appointment</code></td></tr><tr><td><code>06_demo_data_source.sql</code></td><td>L5: the <code>loan_apps</code> source over a demo table</td></tr><tr><td><code>12_lov_demo.sql</code></td><td>L4: lookup lists <code>countries</code>, <code>branches</code></td></tr><tr><td><code>16_seed_agent_demo.sql</code></td><td>L9: tool <code>get_leave_balance</code>, <code>book_leave</code>, skill <code>leave_policy</code></td></tr><tr><td><code>17_rest_endpoints.sql</code></td><td>L6: REST endpoint registry (add <code>fx_rates</code> yourself, below)</td></tr></tbody></table></div>
+<p>Labs that use connectors not in the demo scripts (<code>check_trip_dates</code>, <code>create_trip_request</code>, <code>leave_submit</code>, <code>submit_claim</code>) work in file mode with mocks. To run them in APEX too, create simple functions that return <code>{&quot;valid&quot;: true}</code> or <code>{&quot;ok&quot;: true, &quot;slots&quot;: {&quot;reference&quot;: &quot;TRV-1001&quot;}}</code> and register them in <code>FC_CONNECTORS</code>.</p>
+<h2 id="2-application-and-plug-ins">2. Application and plug-ins</h2>
+<ol><li>Create an application <strong>FlowChat Training</strong> on the parsing schema.</li><li><strong>Shared Components › Plug-ins › Import:</strong> <code>apex/region_type_plugin_com_flowchat_designer.sql</code>, then <code>apex/region_type_plugin_com_flowchat_chat.sql</code>.</li><li><strong>Authorization schemes:</strong><ul><li><code>FlowChat Designer</code>: everyone who takes the course (for example, a member of an APEX group <em>FC_STUDENTS</em>);</li><li><code>FlowChat Admin</code>: instructors only, or everyone if you teach the Admin tab and Retention.</li></ul></li><li><strong>Page 10 · Designer:</strong> a region of type <strong>FlowChat Designer</strong>, Mode <em>Database</em>, Admin Authorization Scheme <code>FlowChat Admin</code>. Protect the page with <code>FlowChat Designer</code>.</li><li><strong>Page 20 · Try it:</strong> a form region with items <code>P20_EMAIL</code>, <code>P20_CUSTOMER_NAME</code>, <code>P20_BRANCH</code>, <code>P20_VISIT_DATE</code> (format mask <code>YYYY-MM-DD</code>) and <code>P20_REFERENCE</code>, and a <strong>FlowChat Chat</strong> region with Flow <code>branch_appointment</code> and Keep Conversation <em>Browser Tab</em> (used in L10).</li></ol>
+<h2 id="3-shared-workspace-etiquette">3. Shared workspace etiquette</h2>
+<p>Everyone shares <code>FC_FLOWS</code>, so flow ids would collide. Ask each student to add their initials to the flow id when they save in APEX: <code>branch_appointment_ps</code>. The checker doesn't care about the flow id.</p>
+<h2 id="4-optional-rest-l6">4. Optional: REST (L6)</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="sql"><code>insert into fc_rest_endpoints (endpoint_id, base_url, allowed_methods, timeout_secs, description)
+values ('fx_rates', 'https://&lt;your-test-fx-api&gt;', 'GET', 10, 'Training: currency rates');
+commit;</code></pre></div>
+<p>Add a network ACL for the host, and a wallet for HTTPS if your database needs one (on Autonomous Database it doesn't). Use an internal mock service if you have one: students will make many calls.</p>
+<h2 id="5-optional-a-model-l8-l9">5. Optional: a model (L8, L9)</h2>
+<p>Register a provider on the designer's <strong>Admin › AI models</strong> tab, or with SQL:</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="sql"><code>insert into fc_ai_providers (provider_id, base_url, model, credential_id, tool_mode, description)
+values ('corp_gemma', 'https://&lt;your-openai-compatible-endpoint&gt;/v1', '&lt;model-name&gt;', 'FC_AI_KEY', 'json', 'Training model');
+commit;</code></pre></div>
+<ul><li>Create the APEX web credential <code>FC_AI_KEY</code> (HTTP header <code>Authorization: Bearer …</code>) in the workspace. The key never goes into the flow or the table.</li><li>Use <strong>Test</strong> on the AI models tab before the course.</li><li>For L9, register a second provider <code>corp_gpt_oss</code> with <code>tool_mode = 'native'</code>, or tell students to use <code>corp_gemma</code> for both.</li><li>A small model is enough for Understand. Agents need a model that follows tool instructions well.</li></ul>
+<h2 id="6-check-before-the-course">6. Check before the course</h2>
+<ul><li class="cp"><label><input type="checkbox" data-cp="apex-setup:0"> <span>Page 10 opens the designer, <strong>Open…</strong> lists the sample flows</span></label></li><li class="cp"><label><input type="checkbox" data-cp="apex-setup:1"> <span><strong>Admin › Connectors › Test</strong> on <code>check_email</code> returns a result</span></label></li><li class="cp"><label><input type="checkbox" data-cp="apex-setup:2"> <span>Page 20 runs <code>branch_appointment</code> after you publish it from L10</span></label></li><li class="cp"><label><input type="checkbox" data-cp="apex-setup:3"> <span>(If used) the AI model test answers</span></label></li><li class="cp"><label><input type="checkbox" data-cp="apex-setup:4"> <span><strong>Activity</strong> shows the conversations you just ran</span></label></li></ul>
+<h2 id="after-the-course">After the course</h2>
+<ul><li>Admin › <strong>Retention</strong>: delete the course's conversations. The minimum age is 1 day, so run it the day after the course. Or drop the workspace.</li><li>Remove students from the authorization groups.</li></ul>
+    <footer class="pager"><a class="pn prev" href="instructor-notes.html"><small>← Previous</small>Instructor notes</a><a class="pn next" href="index.html"><small>Next →</small>Build conversational forms with FlowChat</a></footer>
+  </main>
+</div>
+<script src="assets/training.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L12 · Capstone: business trip pre-approval · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L12">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#the-business-need">The business need</a><a href="#requirements">Requirements</a><a href="#suggested-approach">Suggested approach</a><a href="#self-review-checklist">Self-review checklist</a><a href="#peer-review">Peer review</a><a href="#going-further">Going further</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 4 · Capstone</div>
+      <h1>L12 · Capstone: business trip pre-approval</h1>
+      <div class="meta"><span class="pill">⏱ 90 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> build a complete flow on your own from a written specification, test it, pass the checker, and review it with a colleague against the checklist below. There are no step-by-step instructions. Use the concept pages, the <a href="../../quick-reference.html">Quick reference</a> and your earlier labs.</p>
+<p><strong>Files:</strong> <code>training/labs/L12/start.json</code> (welcome + end) · <code>solution.json</code> (one possible answer: look only after you pass)</p>
+<h2 id="the-business-need">The business need</h2>
+<p>Staff must get pre-approval before booking business travel. Today they email a Word form. Build a FlowChat conversation that collects the request, checks it, saves it through the travel team's connector, and emails the approver when the trip is expensive.</p>
+<h2 id="requirements">Requirements</h2>
+<div class="tbl"><table><thead><tr><th>#</th><th>Requirement</th></tr></thead><tbody><tr><td>R1</td><td>Ask for the <strong>destination country</strong> from the existing lookup list <code>countries</code>, shown as a searchable list. Field <code>destination</code>.</td></tr><tr><td>R2</td><td>Ask for the <strong>departure date</strong> (<code>depart_date</code>), today or later.</td></tr><tr><td>R3</td><td>Ask for the <strong>return date</strong> (<code>return_date</code>), today or later. It must not be before the departure: the travel team has a server check, <code>check_trip_dates</code>, that refuses it.</td></tr><tr><td>R4</td><td>Ask for the <strong>purpose</strong> (<code>purpose</code>) as a choice: Client visit (<code>CLIENT</code>), Conference (<code>CONFERENCE</code>), Training (<code>TRAINING</code>), Internal meeting (<code>INTERNAL</code>).</td></tr><tr><td>R5</td><td>Collect <strong>1 to 5 travellers</strong> (<code>travellers</code>), each with a name (at least 2 characters) and an email. Mask traveller emails in logs.</td></tr><tr><td>R6</td><td>Ask for the <strong>total budget</strong> (<code>budget</code>) in dollars, from 1 to 50,000.</td></tr><tr><td>R7</td><td>If the budget is <strong>over $5,000</strong>, ask for a <strong>justification</strong> (<code>justification</code>, 20 to 500 characters) and the <strong>approver's email</strong> (<code>manager_email</code>). Otherwise ask neither.</td></tr><tr><td>R8</td><td>Show a <strong>summary</strong> with the confirm button <em>Request approval</em>, then save with the connector <code>create_trip_request</code>. It returns <code>{&quot;ok&quot;: true, &quot;slots&quot;: {&quot;reference&quot;: &quot;TRV-…&quot;}}</code>. On failure, go back to the summary.</td></tr><tr><td>R9</td><td>After saving, if the budget is over $5,000, <strong>email the approver</strong> (<code>{{manager_email}}</code>) with the subject <code>Trip {{reference}} needs your approval</code> and a body that includes the destination, dates, budget and justification.</td></tr><tr><td>R10</td><td>Finish with <code>Request {{reference}} is in. You will hear back within 2 working days.</code></td></tr></tbody></table></div>
+<h2 id="suggested-approach">Suggested approach</h2>
+<ol><li>Sketch the path on paper first: which steps, and where the Conditions are.</li><li>Build R1 to R6 and test them.</li><li>Add the branch (R7), then the save and email (R8 to R10).</li><li>Set the Test mocks: <code>check_trip_dates</code> (Accept/Reject) and <code>create_trip_request</code> (Success with a reference). The email step shows the message in Test instead of sending it.</li><li>Export and check:</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L12 $HOME\Downloads\trip_preapproval.json</code></pre></div>
+<p>The checker uses its own mocks. For example, <code>check_trip_dates</code> refuses <code>2030-05-01</code> as a return date.</p>
+<h2 id="self-review-checklist">Self-review checklist</h2>
+<p>Before you ask a colleague to review, tick each of these:</p>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L12:0"> <span>Every requirement R1–R10 is met, and the checker says PASS</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:1"> <span>Checklist tab: 0 errors and no warnings you can't explain</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:2"> <span>Every question has a clear label (it shows on the summary) and a question a person understands without context</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:3"> <span>Error messages say what to do, not only what's wrong</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:4"> <span>Step ids are meaningful (<code>ask_budget</code>, not <code>ask_7</code>), because they appear in logs and Activity</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:5"> <span>Personal data is marked: traveller emails (R5), and any other field you think is sensitive</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:6"> <span>Editing the budget on the summary from 9,000 to 1,000 and back behaves sensibly</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:7"> <span>The submit failure path keeps every answer and explains what happened</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L12:8"> <span>Debug logging is off</span></label></li></ul>
+<h2 id="peer-review">Peer review</h2>
+<p>Swap flows with a colleague. Import their file, run it in Test, and answer:</p>
+<ol><li>Could you complete a request without reading the specification?</li><li>Did any message confuse you? Which one, and what would be clearer?</li><li>Find one path the author didn't test (Back from the travellers list, a 50,000 budget, an empty justification…). What happened?</li><li>What would you change before this goes to production?</li></ol>
+<h2 id="going-further">Going further</h2>
+<ul><li>Add an <strong>Understand</strong> step at the start (&quot;Client visit to India 4–8 May, 2 people, about $3,000&quot;).</li><li>Start an <strong>APEX workflow</strong> for the approval instead of an email (the <em>Workflow</em> step).</li><li>Look up the person's cost centre with a <strong>Lookup</strong> and show it on the summary.</li><li>Compare with <strong>Samples › Trip booking</strong>, a larger real-world version with export-control questions and a workflow.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../labs/L11.html"><small>← Previous</small>L11 · Read Activity and fix the drop-off</a><a class="pn next" href="../quick-reference.html"><small>Next →</small>Quick reference</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

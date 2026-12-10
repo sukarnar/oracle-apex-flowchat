@@ -1,0 +1,126 @@
+{
+  "flowId": "expense_claim_lab",
+  "version": 1,
+  "name": "Expense claim",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Let's put your expense claim together.",
+      "next": "ask_employee"
+    },
+    {
+      "id": "ask_employee",
+      "type": "ask",
+      "slot": "employee",
+      "label": "Your name",
+      "prompt": "What's your name?",
+      "input": {
+        "kind": "text",
+        "minLength": 2
+      },
+      "next": "lines"
+    },
+    {
+      "id": "lines",
+      "type": "repeat",
+      "slot": "lines",
+      "label": "Expenses",
+      "itemLabel": "expense",
+      "min": 1,
+      "max": 10,
+      "prompt": "Now the expenses, one at a time.",
+      "itemTitle": "{{description}} ({{amount}}, {{date}})",
+      "fields": [
+        {
+          "field": "description",
+          "label": "Description",
+          "prompt": "What was expense {{n}} for?",
+          "input": {
+            "kind": "text",
+            "maxLength": 80
+          }
+        },
+        {
+          "field": "amount",
+          "label": "Amount",
+          "prompt": "How much was {{description}}?",
+          "input": {
+            "kind": "number",
+            "prefix": "$",
+            "min": 0.01,
+            "max": 5000
+          }
+        },
+        {
+          "field": "date",
+          "label": "Date",
+          "prompt": "When was it?",
+          "input": {
+            "kind": "date",
+            "maxDate": "today"
+          }
+        }
+      ],
+      "next": "many_lines"
+    },
+    {
+      "id": "many_lines",
+      "type": "condition",
+      "branches": [
+        {
+          "when": {
+            "slot": "lines.count",
+            "op": ">",
+            "value": 3
+          },
+          "next": "many"
+        }
+      ],
+      "else": "ask_receipt"
+    },
+    {
+      "id": "many",
+      "type": "message",
+      "text": "That's {{lines.count}} expenses, so one combined receipt or statement is fine.",
+      "next": "ask_receipt"
+    },
+    {
+      "id": "ask_receipt",
+      "type": "ask",
+      "slot": "receipt",
+      "label": "Receipts",
+      "prompt": "Please attach your receipts as one PDF or photo.",
+      "input": {
+        "kind": "file",
+        "accept": [
+          ".pdf",
+          "image/*"
+        ],
+        "maxSizeKb": 5120
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your claim. Please check it:",
+      "confirmLabel": "Submit claim",
+      "next": "submit"
+    },
+    {
+      "id": "submit",
+      "type": "submit",
+      "connector": "submit_claim",
+      "onSuccess": "done",
+      "onError": "review"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Thanks {{employee}}! Claim {{reference}} with {{lines.count}} expenses is submitted."
+    }
+  ]
+}

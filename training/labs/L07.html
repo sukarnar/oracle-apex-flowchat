@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L7 · Line items and file answers · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L07">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-the-repeat">Part A · The Repeat</a><a href="#part-b-branch-on-the-count">Part B · Branch on the count</a><a href="#part-c-the-receipt-upload">Part C · The receipt upload</a><a href="#part-d-review-and-submit">Part D · Review and submit</a><a href="#part-e-test">Part E · Test</a><a href="#part-f-check">Part F · Check</a><a href="#in-pl-sql">In PL/SQL</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 2 · Lab</div>
+      <h1>L7 · Line items and file answers</h1>
+      <div class="meta"><span class="pill">⏱ 45 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> build an <em>Expense claim</em> that collects any number of expenses, each with its own questions and checks, branches on how many there are, takes the receipts as one upload, and submits everything.</p>
+<p><strong>You will practise</strong> Repeat (fields per item, <code>{{n}}</code>, item titles, min/max), <code>{{lines.count}}</code> in a Condition, File answers (accepted types, size), and what a connector receives.</p>
+<p><strong>Files:</strong> <code>training/labs/L07/start.json</code> · <code>solution.json</code></p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="text"><code>welcome ─► ask_employee ─► lines (Repeat) ─► many_lines ─┬─ lines.count &gt; 3 ─► many ─┐
+                                                         └─ else ───────────────────┴─► ask_receipt (File) ─► review ─► submit ─► done</code></pre></div>
+<h2 id="part-a-the-repeat">Part A · The Repeat</h2>
+<ol><li>Open <code>training/labs/L07/start.json</code>.</li><li>Add a <strong>Repeat</strong> step <code>lines</code> after <em>ask_employee</em>:</li></ol>
+<div class="tbl"><table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td>List (slot)</td><td><code>lines</code></td></tr><tr><td>Label</td><td><code>Expenses</code></td></tr><tr><td>Intro</td><td><code>Now the expenses, one at a time.</code></td></tr><tr><td>One item is called</td><td><code>expense</code></td></tr><tr><td>Item title</td><td><code>{{description}} ({{amount}}, {{date}})</code></td></tr><tr><td>Minimum / Maximum items</td><td><code>1</code> / <code>10</code></td></tr></tbody></table></div>
+<ol><li>Under <strong>Questions for each item</strong>, set three questions:</li></ol>
+<div class="tbl"><table><thead><tr><th>Field</th><th>Label</th><th>Question</th><th>Answer</th></tr></thead><tbody><tr><td><code>description</code></td><td>Description</td><td><code>What was expense {{n}} for?</code></td><td>Text, Max length 80</td></tr><tr><td><code>amount</code></td><td>Amount</td><td><code>How much was {{description}}?</code></td><td>Number, 0.01 to 5000, prefix <code>$</code></td></tr><tr><td><code>date</code></td><td>Date</td><td><code>When was it?</code></td><td>Date, Latest <code>today</code></td></tr></tbody></table></div>
+<aside class="callout tip"><div class="ct">Earlier fields of the same item</div><p><code>{{description}}</code> in the amount question is the description of <em>this</em> item. <code>{{n}}</code> is its number.</p></aside>
+<h2 id="part-b-branch-on-the-count">Part B · Branch on the count</h2>
+<ol><li>Add a Condition <code>many_lines</code>: <code>lines.count</code> <code>&gt;</code> <code>3</code> → a Message <code>many</code> (<code>That's {{lines.count}} expenses, so one combined receipt or statement is fine.</code>). Set <strong>Otherwise</strong> → <code>ask_receipt</code>.</li><li>Connect many → ask_receipt.</li></ol>
+<h2 id="part-c-the-receipt-upload">Part C · The receipt upload</h2>
+<ol><li>Add an Ask <code>ask_receipt</code>: field <code>receipt</code>, label <code>Receipts</code>, question <code>Please attach your receipts as one PDF or photo.</code></li><li>Set <strong>Type</strong> File, <strong>Accepted types</strong> <code>.pdf, image/*</code> and <strong>Max size (KB)</strong> <code>5120</code>.</li></ol>
+<h2 id="part-d-review-and-submit">Part D · Review and submit</h2>
+<ol><li>Add a Summary <code>review</code> (<strong>Confirm button label</strong> <code>Submit claim</code>).</li><li>Add a Submit <code>submit</code> with connector <code>submit_claim</code>: success → <code>done</code>, error → <code>review</code>.</li><li>Set the End text to <code>Thanks {{employee}}! Claim {{reference}} with {{lines.count}} expenses is submitted.</code></li><li>Set the <code>submit_claim</code> mock to Success with <code>&quot;reference&quot;: &quot;EXP-7731&quot;</code>.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L07:0"> <span>Checklist: 0 errors</span></label></li></ol>
+<h2 id="part-e-test">Part E · Test</h2>
+<ol><li>Add two expenses. After each one you see the list with <strong>Add another</strong>, <strong>Done</strong> and Edit/Remove on each item.</li><li>Try <code>6000</code> as an amount (refused: the maximum is $5,000), and a date next year (refused).</li><li>Click <strong>Done</strong>, upload a PDF, confirm. The summary shows the expenses as a list and the file name.</li><li>Open <strong>Captured answers</strong>. <code>lines</code> is an array of <code>{description, amount, date}</code> objects, and <code>receipt</code> is <code>{id, name, size, mimeType}</code>. This is exactly what <code>submit_claim</code> receives in <code>slots</code>.</li><li>Try uploading a <code>.txt</code> or <code>.exe</code> file. It is refused.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L07:1"> <span>Four expenses show the &quot;combined receipt&quot; message; two don't</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L07:2"> <span>Captured answers show <code>lines</code> as an array</span></label></li></ol>
+<h2 id="part-f-check">Part F · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L07 $HOME\Downloads\expense_claim_lab.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L07:3"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="in-pl-sql">In PL/SQL</h2>
+<p>Your Submit connector reads the list like this:</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="sql"><code>l_lines := l_in.get_object('slots').get_array('lines');
+for i in 0 .. l_lines.get_size - 1 loop
+  l_line := treat(l_lines.get(i) as json_object_t);
+  insert into expense_lines (claim_id, description, amount, expense_date)
+  values (l_claim_id, l_line.get_string('description'), l_line.get_number('amount'),
+          to_date(l_line.get_string('date'), 'YYYY-MM-DD'));
+end loop;
+-- the receipt's content: FC_FILES by id
+select content, mime_type into l_blob, l_mime from fc_files
+ where file_id = l_in.get_object('slots').get_object('receipt').get_string('id');</code></pre></div>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Tick <strong>Let the user change an item in the list (Edit)</strong> and try editing an item from the summary.</li><li>Mark the receipt as optional, and make the flow ask for it only when the total is over $25. Hint: a REST call or a connector would compute the total; a Condition can't add numbers.</li><li>Open <strong>Samples › Trip booking</strong>, which has two Repeats and an approval workflow.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../labs/L06.html"><small>← Previous</small>L6 · Call a REST API</a><a class="pn next" href="../modules/m3-ai.html"><small>Next →</small>Module 3 · AI steps</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

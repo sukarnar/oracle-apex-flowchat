@@ -1,0 +1,134 @@
+{
+  "title": "Ready for production",
+  "mocks": {
+    "connectors": {
+      "check_email": [
+        {
+          "match": {
+            "value": "test@mailinator.com"
+          },
+          "reply": {
+            "valid": false,
+            "message": "Please use a permanent email address."
+          }
+        },
+        {
+          "reply": {
+            "valid": true
+          }
+        }
+      ],
+      "lookup_customer": [
+        {
+          "match": {
+            "slots.email": "jane.doe@example.com"
+          },
+          "reply": {
+            "found": true,
+            "slots": {
+              "customer_name": "Jane Doe"
+            },
+            "message": "Welcome back, Jane!"
+          }
+        },
+        {
+          "reply": {
+            "found": false
+          }
+        }
+      ],
+      "create_appointment": {
+        "ok": true,
+        "slots": {
+          "reference": "APT-2041"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "ask",
+      "slot": "email",
+      "pii": true,
+      "why": "The email is masked in logs (PII)"
+    },
+    {
+      "type": "ask",
+      "slot": "email",
+      "validator": "server",
+      "why": "Still checks the email on the server"
+    },
+    {
+      "type": "submit",
+      "onError": "review",
+      "why": "A failed submit returns to the summary"
+    }
+  ],
+  "flowRequires": [
+    {
+      "key": "bindings.email.apex",
+      "why": "email is bound to an APEX item"
+    },
+    {
+      "key": "bindings.branch.apex",
+      "why": "branch is bound to an APEX item"
+    },
+    {
+      "key": "bindings.visit_date.apex",
+      "why": "visit_date is bound to an APEX item"
+    },
+    {
+      "key": "bindings.reference.apex",
+      "why": "reference is bound to an APEX item"
+    },
+    {
+      "key": "resumeText",
+      "why": "Has a welcome-back text for page reloads"
+    },
+    {
+      "key": "piiSlots",
+      "includes": "customer_name",
+      "why": "customer_name is listed as PII (it comes from a lookup, not an Ask)"
+    },
+    {
+      "key": "debug",
+      "absent": true,
+      "why": "Debug logging is off for production"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a known customer is greeted and not asked their name; booking shows the reference",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "2030-03-14"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "customer_name": "Jane Doe",
+          "country": "CA",
+          "branch": "121"
+        },
+        "text": [
+          "Welcome back, Jane",
+          "APT-2041"
+        ]
+      },
+      "hint": "Lookup after the email, \"Skip if already filled\" on the name, Submit after the summary, and {{reference}} in the End text."
+    }
+  ]
+}

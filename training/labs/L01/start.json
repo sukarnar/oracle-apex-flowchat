@@ -1,0 +1,20 @@
+{
+  "flowId": "equipment_request",
+  "version": 1,
+  "name": "Equipment request",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! I'll help you fill in this form.",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "All done, thank you!"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "flowId": "update_loan",
+  "version": 1,
+  "name": "Update my loan application",
+  "start": "hello",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "hello",
+      "type": "message",
+      "text": "I can help you update an existing loan application.",
+      "next": "ask_email"
+    },
+    {
+      "id": "ask_email",
+      "type": "ask",
+      "slot": "email",
+      "label": "Email",
+      "prompt": "What email address did you apply with?",
+      "input": {
+        "kind": "email"
+      },
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Done."
+    }
+  ]
+}

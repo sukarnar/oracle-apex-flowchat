@@ -1,0 +1,112 @@
+{
+  "flowId": "branch_appointment",
+  "version": 1,
+  "name": "Branch appointment",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! Let's book you an appointment at one of our branches.",
+      "next": "ask_email"
+    },
+    {
+      "id": "ask_email",
+      "type": "ask",
+      "slot": "email",
+      "label": "Email",
+      "prompt": "What's your email address?",
+      "input": {
+        "kind": "email"
+      },
+      "validators": [
+        {
+          "type": "server",
+          "connector": "check_email"
+        }
+      ],
+      "next": "find_customer"
+    },
+    {
+      "id": "find_customer",
+      "type": "lookup",
+      "connector": "lookup_customer",
+      "next": "ask_name"
+    },
+    {
+      "id": "ask_name",
+      "type": "ask",
+      "slot": "customer_name",
+      "label": "Name",
+      "prompt": "What's your name?",
+      "skipIfFilled": true,
+      "input": {
+        "kind": "text",
+        "minLength": 2
+      },
+      "next": "ask_country"
+    },
+    {
+      "id": "ask_country",
+      "type": "ask",
+      "slot": "country",
+      "label": "Country",
+      "prompt": "Which country are you in?",
+      "input": {
+        "kind": "choice",
+        "optionsFrom": "countries",
+        "display": "list"
+      },
+      "next": "ask_branch"
+    },
+    {
+      "id": "ask_branch",
+      "type": "ask",
+      "slot": "branch",
+      "label": "Branch",
+      "prompt": "Which branch would you like to visit?",
+      "input": {
+        "kind": "choice",
+        "optionsFrom": "branches",
+        "optionsParams": {
+          "country": "country"
+        },
+        "staleMessage": "That branch isn't in the country you chose. Please pick again.",
+        "emptyMessage": "We don't have a branch there yet. Go back to choose another country."
+      },
+      "next": "ask_date"
+    },
+    {
+      "id": "ask_date",
+      "type": "ask",
+      "slot": "visit_date",
+      "label": "Date",
+      "prompt": "Which day would you like to come in?",
+      "input": {
+        "kind": "date",
+        "minDate": "tomorrow"
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Please check your appointment:",
+      "confirmLabel": "Book it",
+      "next": "book"
+    },
+    {
+      "id": "book",
+      "type": "submit",
+      "connector": "create_appointment",
+      "onSuccess": "done",
+      "onError": "review"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Booked! Your reference is {{reference}}. We sent the details to {{email}}."
+    }
+  ]
+}

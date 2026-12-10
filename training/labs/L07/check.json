@@ -1,0 +1,163 @@
+{
+  "title": "Line items and file answers",
+  "mocks": {
+    "connectors": {
+      "submit_claim": {
+        "ok": true,
+        "slots": {
+          "reference": "EXP-7731"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "repeat",
+      "slot": "lines",
+      "why": "Collects expenses with a Repeat into \"lines\""
+    },
+    {
+      "type": "repeat",
+      "fields.length": 3,
+      "why": "Each expense has 3 fields (description, amount, date)"
+    },
+    {
+      "type": "condition",
+      "why": "Branches on the number of expenses"
+    },
+    {
+      "type": "ask",
+      "slot": "receipt",
+      "kind": "file",
+      "why": "Asks for the receipts as a file"
+    },
+    {
+      "type": "submit",
+      "connector": "submit_claim",
+      "why": "Submits with submit_claim"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "two expenses and a PDF: submitted with a reference",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "Taxi to airport"
+        },
+        {
+          "say": "42.50"
+        },
+        {
+          "say": "2026-11-02"
+        },
+        {
+          "say": "add"
+        },
+        {
+          "say": "Hotel"
+        },
+        {
+          "say": "180"
+        },
+        {
+          "say": "2026-11-02"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "file": {
+            "name": "receipts.pdf",
+            "mimeType": "application/pdf",
+            "data": "JVBERi0xLjQgdGVzdA=="
+          }
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "EXP-7731",
+          "with 2 expenses"
+        ]
+      },
+      "hint": "Repeat → Condition (lines.count > 3) → file Ask → Summary → Submit → End with {{lines.count}}."
+    },
+    {
+      "name": "an amount over 5000 is refused",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "Laptop"
+        },
+        {
+          "say": "6000"
+        }
+      ],
+      "expect": {
+        "await": "lines",
+        "text": [
+          "maximum"
+        ]
+      }
+    },
+    {
+      "name": "a future date is refused",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "Taxi"
+        },
+        {
+          "say": "20"
+        },
+        {
+          "say": "2099-01-01"
+        }
+      ],
+      "expect": {
+        "await": "lines"
+      }
+    },
+    {
+      "name": "a .exe is refused as a receipt",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "Taxi"
+        },
+        {
+          "say": "20"
+        },
+        {
+          "say": "2026-11-02"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "file": {
+            "name": "receipt.exe",
+            "mimeType": "application/octet-stream",
+            "data": "AAAA"
+          }
+        }
+      ],
+      "expect": {
+        "await": "ask_receipt"
+      },
+      "hint": "Accepted types: .pdf and image/*."
+    }
+  ]
+}

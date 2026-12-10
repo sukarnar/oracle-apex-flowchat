@@ -1,0 +1,137 @@
+{
+  "title": "Understand: one sentence fills the form",
+  "mocks": {
+    "understand": {
+      "describe": {
+        "leave_type": "ANNUAL",
+        "start_date": "2030-06-03",
+        "days": 3
+      }
+    },
+    "connectors": {
+      "leave_submit": {
+        "ok": true,
+        "slots": {
+          "reference": "LV-3307"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "understand",
+      "why": "Has an Understand step"
+    },
+    {
+      "type": "understand",
+      "provider": true,
+      "why": "The Understand step has a model provider"
+    },
+    {
+      "type": "understand",
+      "fields": [
+        "ask_type",
+        "ask_from",
+        "ask_days"
+      ],
+      "why": "It may fill the type, first day and days questions"
+    },
+    {
+      "type": "understand",
+      "hint": true,
+      "why": "It has notes for the model"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "one sentence fills three questions; only the reason is asked",
+      "steps": [
+        {
+          "say": "3 days annual leave from 3 June 2030"
+        }
+      ],
+      "expect": {
+        "await": "ask_reason",
+        "slots": {
+          "leave_type": "ANNUAL",
+          "days": 3,
+          "start_date": "2030-06-03"
+        },
+        "text": [
+          "Got it"
+        ]
+      },
+      "hint": "Set the Understand step as the start, connect it to ask_type, and tick (or leave unticked = all) the questions it may fill."
+    },
+    {
+      "name": "a value that fails the checks is asked normally",
+      "mocks": {
+        "understand": {
+          "describe": {
+            "leave_type": "HOLIDAY",
+            "days": 40
+          }
+        }
+      },
+      "steps": [
+        {
+          "say": "holiday for 40 days"
+        }
+      ],
+      "expect": {
+        "await": "ask_type",
+        "slots": {
+          "leave_type": null,
+          "days": null
+        }
+      }
+    },
+    {
+      "name": "the model understands nothing: every question is asked",
+      "mocks": {
+        "understand": {
+          "describe": {}
+        }
+      },
+      "steps": [
+        {
+          "say": "hmm"
+        }
+      ],
+      "expect": {
+        "await": "ask_type"
+      }
+    },
+    {
+      "name": "an empty answer skips the step",
+      "steps": [
+        {
+          "say": ""
+        }
+      ],
+      "expect": {
+        "await": "ask_type"
+      }
+    },
+    {
+      "name": "the whole request completes with a reference",
+      "steps": [
+        {
+          "say": "3 days annual leave from 3 June 2030"
+        },
+        {
+          "say": ""
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "LV-3307"
+        ]
+      }
+    }
+  ]
+}

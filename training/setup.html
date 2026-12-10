@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up your machine · FlowChat developer course</title>
+<link rel="stylesheet" href="assets/training.css">
+</head>
+<body data-page="setup">
+<header class="top">
+  <a class="brand" href="index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="index.html">Home</a><a href="setup.html" class="on">Setup</a><a href="modules/m1-foundations.html">Module 1</a><a href="modules/m2-data.html">Module 2</a><a href="modules/m3-ai.html">Module 3</a><a href="modules/m4-operations.html">Module 4</a><a href="labs/index.html">Labs</a><a href="quick-reference.html">Reference</a><a href="quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#1-get-the-flowchat-folder">1. Get the FlowChat folder</a><a href="#2-start-a-local-web-server">2. Start a local web server</a><a href="#3-check-node-js">3. Check Node.js</a><a href="#4-get-to-know-the-designer-s-file-mode">4. Get to know the designer's file mode</a><a href="#checkpoints">Checkpoints</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Before the labs</div>
+      <h1>Set up your machine</h1>
+      <div class="meta"><span class="pill">⏱ 10 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p>You need three things: the FlowChat folder, a local web server so the designer can load its files, and Node.js for the lab checker.</p>
+<h2 id="1-get-the-flowchat-folder">1. Get the FlowChat folder</h2>
+<p>Your instructor gives you the <code>flowchat</code> folder (a zip or a Git repository). It contains:</p>
+<div class="tbl"><table><thead><tr><th>Folder</th><th>What it is</th></tr></thead><tbody><tr><td><code>designer/</code></td><td>The FlowChat Designer (<code>index.html</code> runs it on its own, without APEX)</td></tr><tr><td><code>widget/</code></td><td>The chat widget and the JavaScript engine</td></tr><tr><td><code>flows/</code></td><td>Sample flows</td></tr><tr><td><code>db/</code></td><td>Oracle tables and packages (<code>FC_ENGINE</code>, <code>FC_DESIGNER</code>, …)</td></tr><tr><td><code>apex/</code></td><td>The APEX plug-ins (chat region and designer region)</td></tr><tr><td><code>training/</code></td><td>This course: pages, labs and the lab checker</td></tr></tbody></table></div>
+<h2 id="2-start-a-local-web-server">2. Start a local web server</h2>
+<p>Browsers don't let a page loaded straight from disk (<code>file://</code>) read other files, so run a small web server <strong>in the <code>flowchat</code> folder</strong>:</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>python -m http.server 8765</code></pre></div>
+<p>No Python? Any static server works, for example <code>npx http-server -p 8765</code>.</p>
+<p>Then open:</p>
+<ul><li>the designer at <strong>http://localhost:8765/designer/index.html</strong></li><li>this course at <strong>http://localhost:8765/training/index.html</strong></li></ul>
+<aside class="callout tip"><div class="ct">Keep both open</div><p>Put the designer and the lab sheet side by side, or on two screens.</p></aside>
+<h2 id="3-check-node-js">3. Check Node.js</h2>
+<p>The lab checker is a Node.js script. In a new terminal, still in the <code>flowchat</code> folder:</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node --version</code></pre></div>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L01</code></pre></div>
+<p>The second command checks the solution of Lab 1 and should end with <strong>PASS</strong>. If <code>node</code> isn't found, install Node.js 18 or later from nodejs.org.</p>
+<h2 id="4-get-to-know-the-designer-s-file-mode">4. Get to know the designer's file mode</h2>
+<p>When the designer runs from <code>designer/index.html</code> it is in <strong>file mode</strong>:</p>
+<ul><li>Your flow is kept in this browser (local storage) until you click <strong>New</strong> or open another flow.</li><li><strong>Open…</strong> loads a <code>.json</code> flow file, and <strong>Export JSON</strong> downloads one. Use these to load each lab's <code>start.json</code> and to save your work for the checker.</li><li>Connectors, lookup lists, data sources, REST APIs and AI models are <strong>test doubles</strong> that you edit in the <strong>Test</strong> tab under <em>Mocks</em>. Nothing is sent anywhere.</li><li>The <strong>Samples</strong> menu loads the sample flows from <code>flows/</code>.</li></ul>
+<p>Inside APEX the same designer works against the database: <strong>Open…</strong> lists the flows in <code>FC_FLOWS</code>, <strong>Save draft</strong> and <strong>Publish</strong> write to the database, and the registries (connectors, lookup lists, data sources, AI models) come from the <code>FC_*</code> tables. Module 4 uses that mode.</p>
+<aside class="callout warn"><div class="ct">One flow at a time</div><p>File mode keeps one working flow. Before you open the next lab's <code>start.json</code>, <strong>Export JSON</strong> if you want to keep what you built.</p></aside>
+<h2 id="checkpoints">Checkpoints</h2>
+<ul><li class="cp"><label><input type="checkbox" data-cp="setup:0"> <span>The designer opens at http://localhost:8765/designer/index.html</span></label></li><li class="cp"><label><input type="checkbox" data-cp="setup:1"> <span><code>node training/check.js L01</code> prints PASS</span></label></li><li class="cp"><label><input type="checkbox" data-cp="setup:2"> <span>I can find the <code>training/labs</code> folder with <code>L01</code> to <code>L12</code> in it</span></label></li></ul>
+    <footer class="pager"><a class="pn prev" href="index.html"><small>← Previous</small>Build conversational forms with FlowChat</a><a class="pn next" href="modules/m1-foundations.html"><small>Next →</small>Module 1 · Foundations</a></footer>
+  </main>
+</div>
+<script src="assets/training.js"></script>
+</body>
+</html>

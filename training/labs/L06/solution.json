@@ -1,0 +1,109 @@
+{
+  "flowId": "currency_rates",
+  "version": 1,
+  "name": "Currency rates",
+  "start": "ask_currency",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "ask_currency",
+      "type": "ask",
+      "slot": "currency",
+      "label": "Currency",
+      "prompt": "Which currency do you need?",
+      "input": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "EUR",
+            "label": "Euro"
+          },
+          {
+            "value": "GBP",
+            "label": "Pound sterling"
+          },
+          {
+            "value": "INR",
+            "label": "Indian rupee"
+          },
+          {
+            "value": "XAU",
+            "label": "Gold (troy ounce)"
+          }
+        ]
+      },
+      "next": "ask_amount"
+    },
+    {
+      "id": "ask_amount",
+      "type": "ask",
+      "slot": "amount",
+      "label": "Amount (USD)",
+      "prompt": "How many US dollars?",
+      "input": {
+        "kind": "number",
+        "min": 1,
+        "max": 1000000,
+        "prefix": "$"
+      },
+      "next": "get_rate"
+    },
+    {
+      "id": "get_rate",
+      "type": "rest",
+      "endpoint": "fx_rates",
+      "method": "GET",
+      "path": "/rates/{{currency}}",
+      "query": {
+        "amount": "{{amount}}"
+      },
+      "map": {
+        "rate": "$.rate",
+        "converted": "$.converted",
+        "as_of": "$.date"
+      },
+      "next": "show_rate",
+      "onNotFound": "no_rate",
+      "onError": "rest_failed"
+    },
+    {
+      "id": "show_rate",
+      "type": "message",
+      "text": "${{amount}} is {{converted}} {{currency}} (rate {{rate}} on {{as_of}}).",
+      "next": "again"
+    },
+    {
+      "id": "again",
+      "type": "menu",
+      "prompt": "Anything else?",
+      "options": [
+        {
+          "value": "yes",
+          "label": "Another currency",
+          "next": "ask_currency"
+        },
+        {
+          "value": "no",
+          "label": "No, that's all",
+          "next": "done"
+        }
+      ]
+    },
+    {
+      "id": "no_rate",
+      "type": "message",
+      "text": "I don't have a rate for {{currency}} today. Please choose another currency.",
+      "next": "ask_currency"
+    },
+    {
+      "id": "rest_failed",
+      "type": "end",
+      "text": "Sorry, the rates service isn't answering right now. Please try again later."
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Thanks!"
+    }
+  ]
+}

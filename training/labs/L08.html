@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L8 · Understand: one sentence fills the form · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L08">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-run-the-form-as-it-is">Part A · Run the form as it is</a><a href="#part-b-add-the-understand-step">Part B · Add the Understand step</a><a href="#part-c-test-with-a-reply">Part C · Test with a reply</a><a href="#part-d-when-the-model-gets-it-wrong">Part D · When the model gets it wrong</a><a href="#part-e-check">Part E · Check</a><a href="#optional-with-a-real-model-apex">Optional · With a real model (APEX)</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 3 · Lab</div>
+      <h1>L8 · Understand: one sentence fills the form</h1>
+      <div class="meta"><span class="pill">⏱ 40 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> put an Understand step in front of a working <em>Leave request</em> form, so people can say &quot;3 days annual leave from 3 June&quot; and answer only what's missing. Then see that wrong or missing values fall back to the normal questions.</p>
+<p><strong>You will practise</strong> the Understand step (provider, question, fields, notes), test replies, and how its values are checked.</p>
+<p><strong>Files:</strong> <code>training/labs/L08/start.json</code> (a complete leave form) · <code>solution.json</code></p>
+<h2 id="part-a-run-the-form-as-it-is">Part A · Run the form as it is</h2>
+<ol><li>Open <code>training/labs/L08/start.json</code> and run it in <strong>Test</strong>. It asks four questions, shows a summary and submits.</li><li>Count the turns it takes. That's what you're about to shorten.</li></ol>
+<h2 id="part-b-add-the-understand-step">Part B · Add the Understand step</h2>
+<ol><li>Add an <strong>Understand</strong> step and set:</li></ol>
+<div class="tbl"><table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td>Node id</td><td><code>describe</code></td></tr><tr><td>Model provider</td><td><code>corp_gemma</code> (type it if it isn't listed; file mode doesn't call it)</td></tr><tr><td>Question</td><td><code>Tell me about your leave in one sentence, for example &quot;3 days annual leave from next Monday&quot;.</code></td></tr><tr><td>Placeholder</td><td><code>Type your request</code></td></tr><tr><td>Questions it may fill</td><td>Leave type, First day, Working days, Reason</td></tr><tr><td>Notes for the model</td><td><code>Holiday and vacation mean ANNUAL. &quot;Off sick&quot; means SICK. A week is 5 working days. Dates are in the future.</code></td></tr><tr><td>Optional text field</td><td><code>request_text</code></td></tr></tbody></table></div>
+<ol><li>Connect <strong>describe → ask_type</strong>, then select <em>describe</em> and click <strong>Set as start</strong>.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L08:0"> <span>Checklist: 0 errors (the provider warning is fine in file mode if it isn't in your list)</span></label></li></ol>
+<h2 id="part-c-test-with-a-reply">Part C · Test with a reply</h2>
+<ol><li>In <strong>Test › Mocks</strong>, find <strong>describe · understand reply</strong>. Set it to:</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="json"><code>{ &quot;leave_type&quot;: &quot;ANNUAL&quot;, &quot;start_date&quot;: &quot;2030-06-03&quot;, &quot;days&quot;: 3 }</code></pre></div>
+<ol><li>Run the test and type <code>3 days annual leave from 3 June 2030</code>. You see <em>Got it. Leave type: Annual leave · First day: 2030-06-03 · Working days: 3</em>, and the next question is the optional reason.</li><li>On the summary, <strong>Edit</strong> the days. The Understand step isn't asked again.</li><li>Click <strong>Back</strong> from the reason question. You return to the open question.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L08:1"> <span>One sentence fills three questions; only the reason is asked</span></label></li></ol>
+<h2 id="part-d-when-the-model-gets-it-wrong">Part D · When the model gets it wrong</h2>
+<p>Change the reply and run again each time:</p>
+<div class="tbl"><table><thead><tr><th>Reply</th><th>What happens</th></tr></thead><tbody><tr><td><code>{&quot;leave_type&quot;: &quot;HOLIDAY&quot;, &quot;days&quot;: 40}</code></td><td>Both values fail the checks (not an option; over 25), so both are asked</td></tr><tr><td><code>{}</code> (<em>Understands nothing</em>)</td><td>Every question is asked, exactly like before</td></tr><tr><td><code>{&quot;start_date&quot;: &quot;2020-01-01&quot;}</code></td><td>Refused (before today), so it is asked</td></tr><tr><td>Empty answer (just press send)</td><td>The step is skipped without calling the model</td></tr></tbody></table></div>
+<aside class="callout note"><div class="ct">Why this is safe</div><p>The model only suggests values. FlowChat applies the same parsing and checks as for typed answers, so a wrong guess becomes a question, never a wrong field.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L08:2"> <span>Bad values are asked again instead of saved</span></label></li></ul>
+<h2 id="part-e-check">Part E · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L08 $HOME\Downloads\leave_request.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L08:3"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="optional-with-a-real-model-apex">Optional · With a real model (APEX)</h2>
+<p>In the APEX designer region, with a provider registered on <strong>Admin › AI models</strong>, publish the flow and try real sentences in the chat:</p>
+<ul><li>&quot;Off sick today and tomorrow&quot;</li><li>&quot;A week off from the 14th, I'm moving house&quot;</li><li>&quot;Can I have Friday?&quot; (the type is unclear, so the model should leave it out and the question is asked)</li></ul>
+<p>Then open the <strong>Activity</strong> tab. The Understand step's model calls and tokens appear under agent usage.</p>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Untick <em>Say what was understood</em> and compare the conversation.</li><li>Change the message to <code>Thanks! I noted: {{understood}}</code>.</li><li>Ask the reason only for unpaid leave: put a Condition <code>leave_type</code> <code>=</code> <code>UNPAID</code> in front of <em>ask_reason</em>, and leave the reason out of what the Understand step may fill.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../modules/m3-ai.html"><small>← Previous</small>Module 3 · AI steps</a><a class="pn next" href="../labs/L09.html"><small>Next →</small>L9 · An agent with a tool and a skill</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

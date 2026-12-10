@@ -1,0 +1,215 @@
+{
+  "flowId": "trip_preapproval",
+  "version": 1,
+  "name": "Business trip pre-approval",
+  "start": "welcome",
+  "bindings": {},
+  "piiSlots": [],
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi {{app_user}}! Let's get your business trip pre-approved.",
+      "next": "ask_destination"
+    },
+    {
+      "id": "ask_destination",
+      "type": "ask",
+      "slot": "destination",
+      "label": "Destination",
+      "prompt": "Which country are you travelling to?",
+      "input": {
+        "kind": "choice",
+        "optionsFrom": "countries",
+        "display": "list"
+      },
+      "next": "ask_depart"
+    },
+    {
+      "id": "ask_depart",
+      "type": "ask",
+      "slot": "depart_date",
+      "label": "Departure",
+      "prompt": "When do you leave?",
+      "input": {
+        "kind": "date",
+        "minDate": "today"
+      },
+      "next": "ask_return"
+    },
+    {
+      "id": "ask_return",
+      "type": "ask",
+      "slot": "return_date",
+      "label": "Return",
+      "prompt": "When do you come back?",
+      "input": {
+        "kind": "date",
+        "minDate": "today"
+      },
+      "validators": [
+        {
+          "type": "server",
+          "connector": "check_trip_dates"
+        }
+      ],
+      "next": "ask_purpose"
+    },
+    {
+      "id": "ask_purpose",
+      "type": "ask",
+      "slot": "purpose",
+      "label": "Purpose",
+      "prompt": "What's the trip for?",
+      "input": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "CLIENT",
+            "label": "Client visit"
+          },
+          {
+            "value": "CONFERENCE",
+            "label": "Conference"
+          },
+          {
+            "value": "TRAINING",
+            "label": "Training"
+          },
+          {
+            "value": "INTERNAL",
+            "label": "Internal meeting"
+          }
+        ]
+      },
+      "next": "travellers"
+    },
+    {
+      "id": "travellers",
+      "type": "repeat",
+      "slot": "travellers",
+      "label": "Travellers",
+      "itemLabel": "traveller",
+      "min": 1,
+      "max": 5,
+      "prompt": "Who is travelling?",
+      "itemTitle": "{{name}} ({{email}})",
+      "fields": [
+        {
+          "field": "name",
+          "label": "Name",
+          "prompt": "Name of traveller {{n}}?",
+          "input": {
+            "kind": "text",
+            "minLength": 2
+          }
+        },
+        {
+          "field": "email",
+          "label": "Email",
+          "prompt": "{{name}}'s email?",
+          "input": {
+            "kind": "email"
+          },
+          "pii": true
+        }
+      ],
+      "next": "ask_budget"
+    },
+    {
+      "id": "ask_budget",
+      "type": "ask",
+      "slot": "budget",
+      "label": "Budget",
+      "prompt": "What is the total budget?",
+      "input": {
+        "kind": "number",
+        "min": 1,
+        "max": 50000,
+        "prefix": "$"
+      },
+      "next": "big_trip"
+    },
+    {
+      "id": "big_trip",
+      "type": "condition",
+      "branches": [
+        {
+          "when": {
+            "slot": "budget",
+            "op": ">",
+            "value": 5000
+          },
+          "next": "ask_justification"
+        }
+      ],
+      "else": "review"
+    },
+    {
+      "id": "ask_justification",
+      "type": "ask",
+      "slot": "justification",
+      "label": "Justification",
+      "prompt": "Trips over $5,000 need a short business justification.",
+      "input": {
+        "kind": "text",
+        "minLength": 20,
+        "maxLength": 500
+      },
+      "next": "ask_manager"
+    },
+    {
+      "id": "ask_manager",
+      "type": "ask",
+      "slot": "manager_email",
+      "label": "Approver",
+      "prompt": "Who approves it? (their email)",
+      "input": {
+        "kind": "email"
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your trip. Please check it:",
+      "confirmLabel": "Request approval",
+      "next": "submit"
+    },
+    {
+      "id": "submit",
+      "type": "submit",
+      "connector": "create_trip_request",
+      "onSuccess": "needs_mail",
+      "onError": "review"
+    },
+    {
+      "id": "needs_mail",
+      "type": "condition",
+      "branches": [
+        {
+          "when": {
+            "slot": "budget",
+            "op": ">",
+            "value": 5000
+          },
+          "next": "notify"
+        }
+      ],
+      "else": "done"
+    },
+    {
+      "id": "notify",
+      "type": "email",
+      "to": "{{manager_email}}",
+      "subject": "Trip {{reference}} needs your approval",
+      "body": "{{app_user}} asks for approval of a trip to {{destination}} from {{depart_date}} to {{return_date}} with a budget of {{budget}}.\n\nJustification: {{justification}}",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Request {{reference}} is in. You will hear back within 2 working days."
+    }
+  ]
+}

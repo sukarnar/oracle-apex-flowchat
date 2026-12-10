@@ -1,0 +1,179 @@
+{
+  "title": "Input types and checks",
+  "requires": [
+    {
+      "type": "ask",
+      "slot": "email",
+      "kind": "email",
+      "why": "Email is asked with the Email input type"
+    },
+    {
+      "type": "ask",
+      "slot": "item",
+      "kind": "choice",
+      "why": "The item is a Choice"
+    },
+    {
+      "type": "ask",
+      "slot": "quantity",
+      "kind": "number",
+      "min": 1,
+      "max": 10,
+      "why": "Quantity is a Number from 1 to 10"
+    },
+    {
+      "type": "ask",
+      "slot": "needed_by",
+      "kind": "date",
+      "minDate": "today",
+      "why": "Needed-by is a Date, today or later"
+    },
+    {
+      "type": "ask",
+      "slot": "cost_centre",
+      "validator": "regex",
+      "why": "Cost centre has a regex check"
+    },
+    {
+      "type": "ask",
+      "slot": "notes",
+      "required": false,
+      "why": "Notes are optional"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a valid request goes all the way through",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "tomorrow"
+        },
+        {
+          "say": "CC-1234"
+        },
+        {
+          "say": ""
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "item": "MONITOR",
+          "quantity": 2,
+          "cost_centre": "CC-1234",
+          "notes": null
+        }
+      },
+      "hint": "Item options need the value MONITOR with the label Monitor; Notes must have Required switched off."
+    },
+    {
+      "name": "a bad email is refused",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya at example"
+        }
+      ],
+      "expect": {
+        "await": "ask_email",
+        "text": [
+          "doesn't look like a valid email"
+        ]
+      }
+    },
+    {
+      "name": "11 is too many",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "11"
+        }
+      ],
+      "expect": {
+        "await": "ask_qty",
+        "text": [
+          "Purchasing"
+        ]
+      },
+      "hint": "Set Max = 10 and a Max message that mentions Purchasing."
+    },
+    {
+      "name": "a past date is refused",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "2020-01-01"
+        }
+      ],
+      "expect": {
+        "await": "ask_date"
+      }
+    },
+    {
+      "name": "a badly formed cost centre is refused",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "tomorrow"
+        },
+        {
+          "say": "1234"
+        }
+      ],
+      "expect": {
+        "await": "ask_cc",
+        "text": [
+          "CC- and four digits"
+        ]
+      },
+      "hint": "Pattern ^CC-[0-9]{4}$ with a message that says what a cost centre looks like."
+    }
+  ]
+}

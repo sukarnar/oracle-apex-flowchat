@@ -1,0 +1,169 @@
+{
+  "title": "Read Activity, fix the drop-off",
+  "mocks": {
+    "connectors": {
+      "check_email": {
+        "valid": true
+      },
+      "lookup_customer": {
+        "found": false
+      },
+      "check_affordability": {
+        "valid": true
+      },
+      "create_application": {
+        "ok": true,
+        "slots": {
+          "reference": "LN-01234"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "ask",
+      "slot": "annual_income",
+      "note": true,
+      "why": "The income question explains why it is asked (a Note)"
+    },
+    {
+      "type": "ask",
+      "slot": "annual_income",
+      "pii": true,
+      "why": "Income is masked in logs (PII)"
+    },
+    {
+      "type": "ask",
+      "slot": "phone",
+      "pii": "last4",
+      "why": "The phone shows only its last 4 digits in logs"
+    },
+    {
+      "type": "message",
+      "why": "Has a message for a failed submit"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "the income question shows the note",
+      "steps": [
+        {
+          "say": "sam.lee@example.com"
+        },
+        {
+          "say": "Sam Lee"
+        },
+        {
+          "say": "150000"
+        },
+        {
+          "say": "Car"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        }
+      ],
+      "expect": {
+        "await": "ask_income",
+        "text": [
+          "affordability"
+        ]
+      }
+    },
+    {
+      "name": "a failed credit check explains and returns to the summary",
+      "mocks": {
+        "connectors": {
+          "create_application": {
+            "ok": false,
+            "message": "ORA-20001: Credit check service is not available."
+          }
+        }
+      },
+      "steps": [
+        {
+          "say": "sam.lee@example.com"
+        },
+        {
+          "say": "Sam Lee"
+        },
+        {
+          "say": "150000"
+        },
+        {
+          "say": "Car"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "85k"
+        },
+        {
+          "say": "2030-01-15"
+        },
+        {
+          "say": "no"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "in_progress",
+        "await": "review",
+        "text": [
+          "isn't available right now"
+        ]
+      },
+      "hint": "submit_app error → a Message (submit_failed) → review."
+    },
+    {
+      "name": "the happy path still completes",
+      "steps": [
+        {
+          "say": "sam.lee@example.com"
+        },
+        {
+          "say": "Sam Lee"
+        },
+        {
+          "say": "150000"
+        },
+        {
+          "say": "Car"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "85k"
+        },
+        {
+          "say": "2030-01-15"
+        },
+        {
+          "say": "no"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "LN-01234"
+        ]
+      }
+    }
+  ]
+}

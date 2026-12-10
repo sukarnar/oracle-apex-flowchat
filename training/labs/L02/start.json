@@ -1,0 +1,49 @@
+{
+  "flowId": "equipment_request",
+  "version": 1,
+  "name": "Equipment request",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! I'll help you request office equipment. It takes about a minute.",
+      "next": "ask_name"
+    },
+    {
+      "id": "ask_name",
+      "type": "ask",
+      "slot": "employee",
+      "label": "Your name",
+      "prompt": "First, what's your name?",
+      "input": {
+        "kind": "text"
+      },
+      "next": "ask_item"
+    },
+    {
+      "id": "ask_item",
+      "type": "ask",
+      "slot": "item",
+      "label": "Item",
+      "prompt": "Thanks {{employee}}. What do you need?",
+      "input": {
+        "kind": "text"
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your request. Please check it:",
+      "confirmLabel": "Send request",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Thanks {{employee}}! Your request for {{item}} is on its way."
+    }
+  ]
+}

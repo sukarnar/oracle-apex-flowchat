@@ -1,0 +1,34 @@
+{
+  "flowId": "leave_assistant",
+  "version": 1,
+  "name": "Leave assistant",
+  "start": "hello",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "hello",
+      "type": "message",
+      "text": "Hi {{app_user}}! I can help you plan your leave.",
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your leave request:",
+      "confirmLabel": "Submit request",
+      "next": "submit"
+    },
+    {
+      "id": "submit",
+      "type": "submit",
+      "connector": "leave_submit",
+      "onSuccess": "done",
+      "onError": "review"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Request {{reference}} is submitted."
+    }
+  ]
+}

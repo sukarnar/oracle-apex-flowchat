@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L3 · Branches, menus and corrections · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L03">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-a-menu-at-the-start">Part A · A menu at the start</a><a href="#part-b-a-reason-for-big-orders">Part B · A reason for big orders</a><a href="#part-c-desk-delivery">Part C · Desk delivery</a><a href="#part-d-test-every-path">Part D · Test every path</a><a href="#part-e-back-and-edit">Part E · Back and Edit</a><a href="#part-f-check">Part F · Check</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 1 · Lab</div>
+      <h1>L3 · Branches, menus and corrections</h1>
+      <div class="meta"><span class="pill">⏱ 45 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> make the flow react to answers. Start with a Menu, ask for a reason only on big orders, ask for a desk only when the person wants delivery, and see how Back and Edit keep the path right.</p>
+<p><strong>You will practise</strong> Menu, Condition (with <em>else</em>), Yes/No, Back and Edit with replay.</p>
+<p><strong>Files:</strong> <code>training/labs/L03/start.json</code> (the L2 solution) · <code>solution.json</code></p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="text"><code>main_menu ─┬─ Request equipment ─► welcome ─► … ─► ask_qty ─► big_order ─┬─ quantity &gt; 5 ─► ask_reason ─┐
+           │                                                             └─ else ───────────────────────┴─► ask_date ─► …
+           └─ Check a request ──► status_info ─► status_end
+ … ask_notes ─► ask_delivery ─► wants_delivery ─┬─ deliver = Y ─► ask_desk ─┐
+                                                └─ else ────────────────────┴─► review ─► done</code></pre></div>
+<h2 id="part-a-a-menu-at-the-start">Part A · A menu at the start</h2>
+<ol><li>Add a <strong>Menu</strong> step with <strong>Node id</strong> <code>main_menu</code> and <strong>Question</strong> <code>Hi! What would you like to do?</code>.</li><li>Edit its two options:<ul><li>Button text <code>Request equipment</code>, value <code>new</code>, <strong>Then go to</strong> <code>welcome</code></li><li>Button text <code>Check a request</code>, value <code>status</code></li></ul></li><li>Add a <strong>Message</strong> <code>status_info</code> with the text <code>You can see all your requests on the My Requests page. I can't look them up here yet.</code> Then add an <strong>End</strong> <code>status_end</code> with the text <code>Anything else, just start a new chat.</code> Connect status_info → status_end.</li><li>Set the menu's second option to go to <code>status_info</code>.</li><li>Select <em>main_menu</em> and click <strong>Set as start</strong>. The START badge moves to it.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L03:0"> <span>The flow starts with the menu, and both options lead somewhere</span></label></li></ol>
+<h2 id="part-b-a-reason-for-big-orders">Part B · A reason for big orders</h2>
+<ol><li>Add a <strong>Condition</strong> with <strong>Node id</strong> <code>big_order</code>.</li><li>Branch 1: field <code>quantity</code>, operator <code>&gt;</code>, value <code>5</code>, <strong>Then go to</strong> a new Ask <code>ask_reason</code>.</li><li><strong>Otherwise go to</strong> <code>ask_date</code>.</li><li>Add <strong>ask_reason</strong>: field <code>reason</code>, label <code>Reason</code>, question <code>More than 5 needs a short reason for your manager. Why do you need {{quantity}}?</code>, Type Text, Min length <code>10</code>. Connect it to <code>ask_date</code>.</li><li>Connect <strong>ask_qty</strong> → <strong>big_order</strong>. This replaces ask_qty → ask_date.</li></ol>
+<h2 id="part-c-desk-delivery">Part C · Desk delivery</h2>
+<ol><li>After <em>ask_notes</em>, add <strong>ask_delivery</strong>: field <code>deliver</code>, label <code>Deliver to desk</code>, question <code>Should we deliver it to your desk?</code>, Type <strong>Yes / No</strong>.</li><li>Add a Condition <strong>wants_delivery</strong>: <code>deliver</code> <code>=</code> <code>Y</code> → a new Ask <strong>ask_desk</strong> (field <code>desk</code>, label <code>Desk</code>, question <code>Which desk? (building and desk number)</code>). Set <strong>Otherwise</strong> to <code>review</code>.</li><li>Connect ask_desk → review and ask_notes → ask_delivery.</li></ol>
+<aside class="callout warn"><div class="ct">Yes/No stores Y or N</div><p>Compare with <code>Y</code>, not <code>Yes</code> or <code>true</code>.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L03:1"> <span>Checklist: 0 errors. Click <strong>Auto-layout</strong> and check that the picture matches the diagram above</span></label></li></ul>
+<h2 id="part-d-test-every-path">Part D · Test every path</h2>
+<p>In <strong>Test</strong>, run these four conversations:</p>
+<ol><li><strong>Check a request</strong>: it ends at once with the My Requests message.</li><li>Quantity <strong>2</strong>, delivery <strong>No</strong>: no reason or desk questions.</li><li>Quantity <strong>8</strong>: the reason question appears. Type <code>few</code> and it is refused because it is under 10 characters.</li><li>Delivery <strong>Yes</strong>: the desk question appears.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L03:2"> <span>All four paths behave as described</span></label></li></ol>
+<h2 id="part-e-back-and-edit">Part E · Back and Edit</h2>
+<ol><li>Start a test, answer up to <em>Needed by</em>, then click <strong>Back</strong> twice. You return to the earlier questions with your answers kept.</li><li>Finish with quantity <strong>2</strong> and delivery <strong>No</strong>, so you reach the summary.</li><li>Click <strong>Edit</strong> next to <em>Quantity</em> and answer <strong>8</strong>. The engine replays the flow: it skips everything already answered, asks only the <strong>new</strong> reason question, and comes back to the summary.</li><li>Now edit <em>Quantity</em> back to <strong>2</strong>. You return to the summary without being asked anything. Notice that <em>Reason</em> is <strong>still listed</strong>: the engine never deletes an answer just because its step is now off the path. If the answer must not be sent, either have your Submit connector ignore <code>reason</code> when <code>quantity &lt;= 5</code>, or clear it on the short path with a <strong>Set values</strong> step (field <code>reason</code>, empty value).</li></ol>
+<aside class="callout note"><div class="ct">Why this matters</div><p>You never build &quot;go back to the summary&quot; logic. The engine works out the path again from the answers, so branches stay right however people correct them.</p></aside>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L03:3"> <span>Raising the quantity asks the reason question; lowering it asks nothing new</span></label></li></ul>
+<h2 id="part-f-check">Part F · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L03 $HOME\Downloads\equipment_request.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L03:4"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Turn on <strong>Debug logging</strong> in the flow settings. In Test, the debug panel lists every step the engine passed and why a question was skipped.</li><li>Add a third menu option <em>Talk to a person</em> that is shown only for some users: use <strong>Show only when…</strong> with a Set values step that copies <code>{{context.department}}</code>.</li><li>Ask for the reason when the item is a laptop <em>or</em> the quantity is over 5. Hint: add a second branch, <code>item</code> <code>=</code> <code>LAPTOP</code>, that goes to the same step. Branches are an OR, read top to bottom.</li></ul>
+<aside class="callout check"><div class="ct">What you should now know</div><p>Menus route by option, Conditions route by rules (first true branch wins, else catches the rest), and Edit and Back replay the flow so the path always matches the answers.</p></aside>
+    <footer class="pager"><a class="pn prev" href="../labs/L02.html"><small>← Previous</small>L2 · Input types and checks</a><a class="pn next" href="../modules/m2-data.html"><small>Next →</small>Module 2 · Data and integration</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

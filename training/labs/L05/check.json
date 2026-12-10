@@ -1,0 +1,128 @@
+{
+  "title": "Find, change and save a record",
+  "requires": [
+    {
+      "type": "findRecord",
+      "source": "loan_apps",
+      "as": "app",
+      "why": "Finds the application in the loan_apps data source as \"app\""
+    },
+    {
+      "type": "changeFields",
+      "record": "app",
+      "why": "Lets the person change fields of app"
+    },
+    {
+      "type": "summary",
+      "mode": "changes",
+      "why": "Reviews only the changes"
+    },
+    {
+      "type": "saveChanges",
+      "record": "app",
+      "why": "Saves with conflict detection"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "Jane picks LN-01041, changes the phone and saves",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "LN-01041"
+        },
+        {
+          "say": "Phone"
+        },
+        {
+          "say": "+1 555 987 6543"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "app.phone": "+1 555 987 6543"
+        },
+        "text": [
+          "I found 2 applications",
+          "LN-01041 is up to date"
+        ]
+      },
+      "hint": "Card title {{reference}} · {{purpose}} lets the person pick by reference; changeFields done → summary (changes) → saveChanges saved → End."
+    },
+    {
+      "name": "the amount is locked on an approved application",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "LN-00988"
+        },
+        {
+          "say": "Loan amount"
+        }
+      ],
+      "expect": {
+        "await": "change",
+        "text": [
+          "can't change once the application is under review"
+        ]
+      },
+      "hint": "Amount: Editable when app.status = NEW, with a locked message."
+    },
+    {
+      "name": "one match is loaded straight away",
+      "steps": [
+        {
+          "say": "raj.kumar@example.com"
+        }
+      ],
+      "expect": {
+        "await": "change",
+        "text": [
+          "Found application LN-01050"
+        ]
+      }
+    },
+    {
+      "name": "an unknown email goes back to the email question",
+      "steps": [
+        {
+          "say": "nobody@example.com"
+        }
+      ],
+      "expect": {
+        "await": "ask_email",
+        "text": [
+          "couldn't find"
+        ]
+      }
+    },
+    {
+      "name": "Done without changes ends politely",
+      "steps": [
+        {
+          "say": "raj.kumar@example.com"
+        },
+        {
+          "say": "done"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "No changes were made"
+        ]
+      }
+    }
+  ]
+}

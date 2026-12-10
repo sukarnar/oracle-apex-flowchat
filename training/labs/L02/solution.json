@@ -1,0 +1,141 @@
+{
+  "flowId": "equipment_request",
+  "version": 1,
+  "name": "Equipment request",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! I'll help you request office equipment. It takes about a minute.",
+      "next": "ask_name"
+    },
+    {
+      "id": "ask_name",
+      "type": "ask",
+      "slot": "employee",
+      "label": "Your name",
+      "prompt": "First, what's your name?",
+      "input": {
+        "kind": "text",
+        "minLength": 2,
+        "maxLength": 80,
+        "placeholder": "First and last name"
+      },
+      "next": "ask_email"
+    },
+    {
+      "id": "ask_email",
+      "type": "ask",
+      "slot": "email",
+      "label": "Email",
+      "prompt": "Thanks {{employee}}. Which email should we send updates to?",
+      "input": {
+        "kind": "email",
+        "placeholder": "name@company.com"
+      },
+      "next": "ask_item"
+    },
+    {
+      "id": "ask_item",
+      "type": "ask",
+      "slot": "item",
+      "label": "Item",
+      "prompt": "What do you need?",
+      "input": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "LAPTOP",
+            "label": "Laptop"
+          },
+          {
+            "value": "MONITOR",
+            "label": "Monitor"
+          },
+          {
+            "value": "HEADSET",
+            "label": "Headset"
+          },
+          {
+            "value": "KEYBOARD",
+            "label": "Keyboard and mouse"
+          }
+        ]
+      },
+      "next": "ask_qty"
+    },
+    {
+      "id": "ask_qty",
+      "type": "ask",
+      "slot": "quantity",
+      "label": "Quantity",
+      "prompt": "How many?",
+      "input": {
+        "kind": "number",
+        "min": 1,
+        "max": 10,
+        "maxMessage": "Orders of more than 10 go through Purchasing."
+      },
+      "next": "ask_date"
+    },
+    {
+      "id": "ask_date",
+      "type": "ask",
+      "slot": "needed_by",
+      "label": "Needed by",
+      "prompt": "When do you need it by?",
+      "input": {
+        "kind": "date",
+        "minDate": "today",
+        "minMessage": "That date has passed. Please choose today or later."
+      },
+      "next": "ask_cc"
+    },
+    {
+      "id": "ask_cc",
+      "type": "ask",
+      "slot": "cost_centre",
+      "label": "Cost centre",
+      "prompt": "Which cost centre pays for it? (for example CC-1234)",
+      "input": {
+        "kind": "text",
+        "placeholder": "CC-1234"
+      },
+      "validators": [
+        {
+          "type": "regex",
+          "pattern": "^CC-[0-9]{4}$",
+          "message": "A cost centre looks like CC- and four digits, for example CC-1234."
+        }
+      ],
+      "next": "ask_notes"
+    },
+    {
+      "id": "ask_notes",
+      "type": "ask",
+      "slot": "notes",
+      "label": "Notes",
+      "prompt": "Anything else we should know? (optional)",
+      "input": {
+        "kind": "text",
+        "required": false,
+        "maxLength": 300
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your request. Please check it:",
+      "confirmLabel": "Send request",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Thanks {{employee}}! We'll email {{email}} with updates on your request."
+    }
+  ]
+}

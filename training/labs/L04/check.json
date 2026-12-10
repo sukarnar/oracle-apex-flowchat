@@ -1,0 +1,232 @@
+{
+  "title": "Lookup lists, connectors and submit",
+  "mocks": {
+    "connectors": {
+      "check_email": [
+        {
+          "match": {
+            "value": "test@mailinator.com"
+          },
+          "reply": {
+            "valid": false,
+            "message": "Please use a permanent email address."
+          }
+        },
+        {
+          "reply": {
+            "valid": true
+          }
+        }
+      ],
+      "lookup_customer": [
+        {
+          "match": {
+            "slots.email": "jane.doe@example.com"
+          },
+          "reply": {
+            "found": true,
+            "slots": {
+              "customer_name": "Jane Doe"
+            },
+            "message": "Welcome back, Jane!"
+          }
+        },
+        {
+          "reply": {
+            "found": false
+          }
+        }
+      ],
+      "create_appointment": {
+        "ok": true,
+        "slots": {
+          "reference": "APT-2041"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "ask",
+      "slot": "email",
+      "validator": "server",
+      "why": "The email has a server check (check_email)"
+    },
+    {
+      "type": "lookup",
+      "connector": "lookup_customer",
+      "why": "Looks up the customer (lookup_customer)"
+    },
+    {
+      "type": "ask",
+      "slot": "customer_name",
+      "skipIfFilled": true,
+      "why": "The name question is skipped when the lookup filled it"
+    },
+    {
+      "type": "ask",
+      "slot": "country",
+      "optionsFrom": "countries",
+      "why": "Country comes from the \"countries\" lookup list"
+    },
+    {
+      "type": "ask",
+      "slot": "branch",
+      "optionsFrom": "branches",
+      "optionsParams": {
+        "country": "country"
+      },
+      "why": "Branch comes from \"branches\", filtered by the country"
+    },
+    {
+      "type": "submit",
+      "connector": "create_appointment",
+      "why": "Submits with create_appointment"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a known customer is greeted and not asked their name; booking shows the reference",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "2030-03-14"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "customer_name": "Jane Doe",
+          "country": "CA",
+          "branch": "121"
+        },
+        "text": [
+          "Welcome back, Jane",
+          "APT-2041"
+        ]
+      },
+      "hint": "Lookup after the email, \"Skip if already filled\" on the name, Submit after the summary, and {{reference}} in the End text."
+    },
+    {
+      "name": "a new customer is asked their name",
+      "steps": [
+        {
+          "say": "sam.lee@example.com"
+        }
+      ],
+      "expect": {
+        "await": "ask_name"
+      }
+    },
+    {
+      "name": "a disposable email is refused by the server check",
+      "steps": [
+        {
+          "say": "test@mailinator.com"
+        }
+      ],
+      "expect": {
+        "await": "ask_email",
+        "text": [
+          "permanent email"
+        ]
+      }
+    },
+    {
+      "name": "only branches in the chosen country are accepted",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Mumbai Fort"
+        }
+      ],
+      "expect": {
+        "await": "ask_branch"
+      },
+      "hint": "Map the parameter country → the answer country (optionsParams)."
+    },
+    {
+      "name": "changing the country on the summary asks for the branch again",
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "2030-03-14"
+        },
+        {
+          "command": "edit",
+          "slot": "country"
+        },
+        {
+          "say": "India"
+        }
+      ],
+      "expect": {
+        "await": "ask_branch",
+        "text": [
+          "isn't in the country you chose"
+        ]
+      },
+      "hint": "Set the stale message on the branch question."
+    },
+    {
+      "name": "a failed submit returns to the summary with the message",
+      "mocks": {
+        "connectors": {
+          "create_appointment": {
+            "ok": false,
+            "message": "That day is fully booked."
+          }
+        }
+      },
+      "steps": [
+        {
+          "say": "jane.doe@example.com"
+        },
+        {
+          "say": "Canada"
+        },
+        {
+          "say": "Toronto Bay St"
+        },
+        {
+          "say": "2030-03-14"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "in_progress",
+        "await": "review",
+        "text": [
+          "fully booked"
+        ]
+      },
+      "hint": "Connect the Submit error port back to the summary."
+    }
+  ]
+}

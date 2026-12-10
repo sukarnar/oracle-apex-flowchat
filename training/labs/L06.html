@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L6 · Call a REST API · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L06">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-the-call">Part A · The call</a><a href="#part-b-show-the-result-and-loop">Part B · Show the result and loop</a><a href="#part-c-when-things-go-wrong">Part C · When things go wrong</a><a href="#part-d-test-with-mocks">Part D · Test with mocks</a><a href="#part-e-check">Part E · Check</a><a href="#optional-in-apex">Optional · In APEX</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 2 · Lab</div>
+      <h1>L6 · Call a REST API</h1>
+      <div class="meta"><span class="pill">⏱ 45 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> build a <em>Currency rates</em> assistant that calls a rates API, puts parts of the JSON answer into fields, explains a missing rate (404), handles a broken service and offers another conversion.</p>
+<p><strong>You will practise</strong> the REST call step (endpoint, path, query, response mapping), its three exits, REST mocks and a looping Menu.</p>
+<p><strong>Files:</strong> <code>training/labs/L06/start.json</code> · <code>solution.json</code> · endpoint <code>fx_rates</code> (registered as <code>https://api.example.com/v1</code>, GET)</p>
+<p>The API answers <code>GET /rates/EUR?amount=1000</code> with:</p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="json"><code>{ &quot;rate&quot;: 0.92, &quot;converted&quot;: 920, &quot;date&quot;: &quot;2026-12-09&quot; }</code></pre></div>
+<h2 id="part-a-the-call">Part A · The call</h2>
+<ol><li>Open <code>training/labs/L06/start.json</code>.</li><li>Add a <strong>REST call</strong> step <code>get_rate</code> after <em>ask_amount</em>:</li></ol>
+<div class="tbl"><table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td>Endpoint</td><td><code>fx_rates</code></td></tr><tr><td>Method</td><td>GET</td></tr><tr><td>Path</td><td><code>/rates/{{currency}}</code></td></tr><tr><td>Query parameters</td><td><code>amount</code> = <code>{{amount}}</code></td></tr></tbody></table></div>
+<ol><li>Under <strong>Put into fields</strong>, add:</li></ol>
+<div class="tbl"><table><thead><tr><th>Field</th><th>JSON path</th></tr></thead><tbody><tr><td><code>rate</code></td><td><code>$.rate</code></td></tr><tr><td><code>converted</code></td><td><code>$.converted</code></td></tr><tr><td><code>as_of</code></td><td><code>$.date</code></td></tr></tbody></table></div>
+<aside class="callout note"><div class="ct">Encoding is done for you</div><p>Values in the path and query are URL-encoded, so an answer like <code>EUR/../admin</code> can't change the URL. The base URL, credentials and allowed methods come from <code>FC_REST_ENDPOINTS</code>, never from the flow.</p></aside>
+<h2 id="part-b-show-the-result-and-loop">Part B · Show the result and loop</h2>
+<ol><li>Add a Message <code>show_rate</code>: <code>${{amount}} is {{converted}} {{currency}} (rate {{rate}} on {{as_of}}).</code> Connect get_rate <strong>ok</strong> → show_rate.</li><li>Add a Menu <code>again</code> with the question <code>Anything else?</code> and two options: <code>Another currency</code> → <em>ask_currency</em>, and <code>No, that's all</code> → <em>done</em>. Connect show_rate → again.</li></ol>
+<h2 id="part-c-when-things-go-wrong">Part C · When things go wrong</h2>
+<ol><li>Add a Message <code>no_rate</code>: <code>I don't have a rate for {{currency}} today. Please choose another currency.</code> Make it go to <em>ask_currency</em>. Connect get_rate <strong>404</strong> → no_rate.</li><li>Add an End <code>rest_failed</code>: <code>Sorry, the rates service isn't answering right now. Please try again later.</code> Connect get_rate <strong>error</strong> → rest_failed.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L06:0"> <span>Checklist: 0 errors</span></label></li></ol>
+<h2 id="part-d-test-with-mocks">Part D · Test with mocks</h2>
+<ol><li><strong>Test › Mocks › get_rate</strong>: edit the 200 body to <code>{&quot;rate&quot;: 0.92, &quot;converted&quot;: 920, &quot;date&quot;: &quot;2026-12-09&quot;}</code>. Run Euro, 1000. A toast shows the request that <em>would</em> be sent, and the chat shows the conversion.</li><li>Click <strong>404</strong> in the mock and run Gold. You get the no-rate message and are back at the currency question.</li><li>Click <strong>500</strong>, then <strong>Timeout</strong>. Each ends on the error path.</li><li>Look at <strong>Captured answers</strong>: <code>rate</code>, <code>converted</code> and <code>as_of</code> are fields like any answer, so a Summary or Submit could use them.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L06:1"> <span>All three exits behave as described</span></label></li></ol>
+<h2 id="part-e-check">Part E · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L06 $HOME\Downloads\currency_rates.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L06:2"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="optional-in-apex">Optional · In APEX</h2>
+<p>An admin registers the endpoint on the designer's <strong>Admin › REST APIs</strong> tab (or in <code>FC_REST_ENDPOINTS</code>), with a web credential if the API needs a key, and adds the host to the database ACL (see <a href="../../apex-setup.html">APEX setup</a>). The flow doesn't change.</p>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Put the HTTP status into a field (<strong>HTTP status into field</strong>) and show it on the error path.</li><li>Add a header <code>Accept-Language: {{context.lang}}</code> under <strong>Extra headers</strong>.</li><li>Change the call to POST with a JSON body <code>{&quot;from&quot;: &quot;USD&quot;, &quot;to&quot;: &quot;{{currency}}&quot;, &quot;amount&quot;: &quot;{{amount}}&quot;}</code>. Remember the endpoint must allow POST.</li></ul>
+    <footer class="pager"><a class="pn prev" href="../labs/L05.html"><small>← Previous</small>L5 · Find, change and save a record</a><a class="pn next" href="../labs/L07.html"><small>Next →</small>L7 · Line items and file answers</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

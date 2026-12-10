@@ -1,0 +1,200 @@
+{
+  "title": "Branches, menus and corrections",
+  "requires": [
+    {
+      "type": "menu",
+      "why": "Starts with a Menu",
+      "count": 1
+    },
+    {
+      "type": "condition",
+      "count": 2,
+      "why": "Has two Conditions (big order, delivery)"
+    },
+    {
+      "type": "ask",
+      "slot": "reason",
+      "why": "Asks for a reason on big orders"
+    },
+    {
+      "type": "ask",
+      "slot": "deliver",
+      "kind": "yesno",
+      "why": "Asks Yes/No for delivery"
+    },
+    {
+      "type": "ask",
+      "slot": "desk",
+      "why": "Asks for the desk only when delivering"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "the menu offers \"Check a request\", which ends politely",
+      "steps": [
+        {
+          "say": "Check a request"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "My Requests"
+        ]
+      },
+      "hint": "Menu option label \"Check a request\" → a Message → an End."
+    },
+    {
+      "name": "2 items, no delivery: no reason and no desk question",
+      "steps": [
+        {
+          "say": "Request equipment"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "tomorrow"
+        },
+        {
+          "say": "CC-1234"
+        },
+        {
+          "say": ""
+        },
+        {
+          "say": "no"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "reason": null,
+          "desk": null,
+          "deliver": "N"
+        }
+      }
+    },
+    {
+      "name": "8 items: asks for a reason",
+      "steps": [
+        {
+          "say": "Request equipment"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "8"
+        }
+      ],
+      "expect": {
+        "await": "ask_reason"
+      },
+      "hint": "Condition after quantity: quantity > 5 → ask_reason; otherwise → the date question."
+    },
+    {
+      "name": "delivery yes: asks for the desk",
+      "steps": [
+        {
+          "say": "Request equipment"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "tomorrow"
+        },
+        {
+          "say": "CC-1234"
+        },
+        {
+          "say": ""
+        },
+        {
+          "say": "yes"
+        }
+      ],
+      "expect": {
+        "await": "ask_desk"
+      }
+    },
+    {
+      "name": "Edit on the summary: raising the quantity to 8 now asks for a reason, then returns to the summary",
+      "steps": [
+        {
+          "say": "Request equipment"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "Monitor"
+        },
+        {
+          "say": "2"
+        },
+        {
+          "say": "tomorrow"
+        },
+        {
+          "say": "CC-1234"
+        },
+        {
+          "say": ""
+        },
+        {
+          "say": "no"
+        },
+        {
+          "command": "edit",
+          "slot": "quantity"
+        },
+        {
+          "say": "8"
+        },
+        {
+          "say": "Two new starters and a training room"
+        }
+      ],
+      "expect": {
+        "await": "review",
+        "slots": {
+          "quantity": 8,
+          "reason": "Two new starters and a training room"
+        }
+      },
+      "hint": "Nothing to build for this one: it shows the engine replays the flow after an edit and asks only what is new."
+    }
+  ]
+}

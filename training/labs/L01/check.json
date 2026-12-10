@@ -1,0 +1,70 @@
+{
+  "title": "Your first flow",
+  "requires": [
+    {
+      "type": "message",
+      "why": "Starts with a welcome Message"
+    },
+    {
+      "type": "ask",
+      "slot": "employee",
+      "why": "Asks for the name into the field \"employee\""
+    },
+    {
+      "type": "ask",
+      "slot": "item",
+      "why": "Asks what they need into the field \"item\""
+    },
+    {
+      "type": "summary",
+      "why": "Shows a Summary before finishing"
+    },
+    {
+      "type": "end",
+      "why": "Ends with an End step"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "answers both questions, confirms, and the closing message uses the answers",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "A second monitor"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "employee": "Priya Shah",
+          "item": "A second monitor"
+        },
+        "text": [
+          "Thanks Priya Shah",
+          "A second monitor"
+        ]
+      },
+      "hint": "Check the slot names (employee, item), that the Summary connects to End, and that the End text uses {{employee}} and {{item}}."
+    },
+    {
+      "name": "the second question greets the person by name",
+      "steps": [
+        {
+          "say": "Priya Shah"
+        }
+      ],
+      "expect": {
+        "await": "ask_item",
+        "text": [
+          "Priya Shah"
+        ]
+      },
+      "hint": "Put {{employee}} in the question of the item step, and keep its id ask_item."
+    }
+  ]
+}

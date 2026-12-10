@@ -1,0 +1,136 @@
+{
+  "title": "Call a REST API",
+  "mocks": {
+    "rest": {
+      "get_rate": {
+        "status": 200,
+        "body": {
+          "rate": 0.92,
+          "converted": 920,
+          "date": "2026-12-09"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "rest",
+      "endpoint": "fx_rates",
+      "method": "GET",
+      "why": "Calls the fx_rates endpoint with GET"
+    },
+    {
+      "type": "rest",
+      "path": "/rates/{{currency}}",
+      "why": "The path includes the chosen currency"
+    },
+    {
+      "type": "rest",
+      "map.rate": "$.rate",
+      "map.converted": "$.converted",
+      "why": "Maps rate and converted from the JSON answer"
+    },
+    {
+      "type": "rest",
+      "onNotFound": true,
+      "onError": true,
+      "why": "Handles 404 and errors"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "200: the answer is mapped and shown",
+      "steps": [
+        {
+          "say": "Euro"
+        },
+        {
+          "say": "1000"
+        }
+      ],
+      "expect": {
+        "await": "again",
+        "slots": {
+          "rate": 0.92,
+          "converted": 920
+        },
+        "text": [
+          "920 EUR",
+          "0.92"
+        ],
+        "restCalls": 1
+      },
+      "hint": "Map converted → $.converted and show {{converted}} in a Message after the call."
+    },
+    {
+      "name": "404: explains and asks for another currency",
+      "mocks": {
+        "rest": {
+          "get_rate": {
+            "status": 404,
+            "body": {
+              "message": "No rate"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "say": "Gold (troy ounce)"
+        },
+        {
+          "say": "50"
+        }
+      ],
+      "expect": {
+        "await": "ask_currency",
+        "text": [
+          "don't have a rate"
+        ]
+      },
+      "hint": "onNotFound → a Message → back to the currency question."
+    },
+    {
+      "name": "500: ends on the error path",
+      "mocks": {
+        "rest": {
+          "get_rate": {
+            "status": 500,
+            "body": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "say": "Euro"
+        },
+        {
+          "say": "10"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "isn't answering"
+        ]
+      }
+    },
+    {
+      "name": "\"Another currency\" loops back",
+      "steps": [
+        {
+          "say": "Euro"
+        },
+        {
+          "say": "1000"
+        },
+        {
+          "say": "Another currency"
+        }
+      ],
+      "expect": {
+        "await": "ask_currency"
+      }
+    }
+  ]
+}

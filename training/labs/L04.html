@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L4 · Lookup lists, connectors and submit · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L04">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-server-check-on-the-email">Part A · Server check on the email</a><a href="#part-b-recognise-returning-customers">Part B · Recognise returning customers</a><a href="#part-c-countries-and-branches-from-lookup-lists">Part C · Countries and branches from lookup lists</a><a href="#part-d-book-it">Part D · Book it</a><a href="#part-e-check">Part E · Check</a><a href="#optional-in-apex">Optional · In APEX</a><a href="#stretch-tasks">Stretch tasks</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 2 · Lab</div>
+      <h1>L4 · Lookup lists, connectors and submit</h1>
+      <div class="meta"><span class="pill">⏱ 60 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> turn a simple <em>Branch appointment</em> flow into one that talks to the database. Check the email on the server, recognise returning customers, offer countries and branches from lookup lists, and book the appointment with a Submit connector.</p>
+<p><strong>You will practise</strong> server validators, Lookup, <em>Skip if already filled</em>, lookup lists with a parameter, stale choices, Submit and its error path, and connector mocks.</p>
+<p><strong>Files:</strong> <code>training/labs/L04/start.json</code> · <code>solution.json</code></p>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="text"><code>welcome ─► ask_email ─► find_customer ─► ask_name ─► ask_country ─► ask_branch ─► ask_date ─► review ─► book ─┬─ success ─► done
+            (server check)  (Lookup)    (skip if filled)  (list)      (list :COUNTRY)                          └─ error ──► review</code></pre></div>
+<h2 id="part-a-server-check-on-the-email">Part A · Server check on the email</h2>
+<ol><li>Open <code>training/labs/L04/start.json</code>.</li><li>Select <strong>ask_email</strong>. Under <strong>Extra checks</strong> click <strong>+ Server check</strong> and enter connector <code>check_email</code>.</li><li>In <strong>Test › Mocks</strong>, find <code>check_email</code>. Click <strong>Reject</strong>, run a test and type any email: it is refused with the mock's message. Click <strong>Accept</strong> again.</li></ol>
+<aside class="callout note"><div class="ct">What the real connector gets</div><p>In APEX the server calls <code>check_email</code> with <code>{&quot;slot&quot;: &quot;email&quot;, &quot;value&quot;: &quot;…&quot;, &quot;slots&quot;: {…}, &quot;appUser&quot;: &quot;…&quot;}</code> and refuses the answer when it returns <code>{&quot;valid&quot;: false, &quot;message&quot;: &quot;…&quot;}</code>.</p></aside>
+<h2 id="part-b-recognise-returning-customers">Part B · Recognise returning customers</h2>
+<ol><li>Add a <strong>Lookup</strong> step <code>find_customer</code> with <strong>Connector id</strong> <code>lookup_customer</code>, between <em>ask_email</em> and <em>ask_date</em>.</li><li>Add an Ask <code>ask_name</code> after it: field <code>customer_name</code>, label <code>Name</code>, question <code>What's your name?</code>, Min length <code>2</code>.</li><li>Open <strong>Advanced: messages &amp; behaviour</strong> on <em>ask_name</em> and tick <strong>Skip if already filled (e.g. by a lookup or page context)</strong>.</li><li>In <strong>Test › Mocks</strong>, set <code>lookup_customer</code> to <strong>Found</strong> and edit its JSON to:</li></ol>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="json"><code>{ &quot;found&quot;: true, &quot;slots&quot;: { &quot;customer_name&quot;: &quot;Jane Doe&quot; }, &quot;message&quot;: &quot;Welcome back, Jane!&quot; }</code></pre></div>
+<ol><li>Test: after the email you see <em>Welcome back, Jane!</em>, and the name question is skipped. Switch the mock to <strong>Not found</strong> and the name is asked.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L04:0"> <span>A found customer skips the name question; a new one is asked</span></label></li></ol>
+<h2 id="part-c-countries-and-branches-from-lookup-lists">Part C · Countries and branches from lookup lists</h2>
+<ol><li>Add an Ask <code>ask_country</code> (field <code>country</code>, label <code>Country</code>, question <code>Which country are you in?</code>). Set <strong>Type</strong> Choice, <strong>Options come from</strong> <em>A lookup list</em>, <strong>Lookup list</strong> <code>countries</code> and <strong>Show as</strong> <em>List</em>.</li><li>Add an Ask <code>ask_branch</code> (field <code>branch</code>, label <code>Branch</code>, question <code>Which branch would you like to visit?</code>). Set Choice from the lookup list <code>branches</code>. Under <strong>Parameters</strong>, add <code>country</code> → the answer <code>country</code>.</li><li>Under <strong>If an earlier answer changed</strong>, enter <code>That branch isn't in the country you chose. Please pick again.</code> Under <strong>If the list is empty</strong>, enter <code>We don't have a branch there yet. Go back to choose another country.</code></li><li>Chain them: ask_name → ask_country → ask_branch → ask_date.</li><li>Open the <strong>Data</strong> tab and look at the test rows of <code>branches</code>. Each row has a <code>country</code> field: in Test, a row field named like a parameter filters the rows by it. In the database, the SQL uses <code>:COUNTRY</code>.</li></ol>
+<aside class="callout try"><div class="ct">See the stale choice</div><p>In Test, choose Canada and Toronto, finish to the summary, then <strong>Edit</strong> the country to India. The branch question comes back with your stale message, because Toronto isn't offered for India.</p></aside>
+<h2 id="part-d-book-it">Part D · Book it</h2>
+<ol><li>Add a <strong>Submit</strong> step <code>book</code> with connector <code>create_appointment</code> after the summary.</li><li>Connect <strong>success</strong> → <em>done</em> and <strong>error</strong> → <em>review</em>.</li><li>Set the End text to <code>Booked! Your reference is {{reference}}. We sent the details to {{email}}.</code></li><li>In <strong>Test › Mocks</strong>, set <code>create_appointment</code> to <strong>Success</strong> and change <code>reference</code> to <code>APT-2041</code>. Test the whole flow.</li><li>Switch the mock to <strong>Failure</strong> with the message <code>That day is fully booked.</code> Confirming now shows the message and returns to the summary, so the person can change the date.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L04:1"> <span>Success shows the reference; failure returns to the summary with the message</span></label></li><li class="cp"><label><input type="checkbox" data-cp="labs/L04:2"> <span>Checklist: 0 errors</span></label></li></ol>
+<h2 id="part-e-check">Part E · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L04 $HOME\Downloads\branch_appointment.json</code></pre></div>
+<p>The checker uses its own mocks. For example, it treats <code>jane.doe@example.com</code> as a known customer and refuses <code>test@mailinator.com</code> as a disposable address.</p>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L04:3"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="optional-in-apex">Optional · In APEX</h2>
+<p>If your instructor has set up a shared database (<a href="../../apex-setup.html">APEX setup</a>), the sample lists <code>countries</code> and <code>branches</code> (<code>db/12_lov_demo.sql</code>) and the connectors <code>check_email</code> and <code>lookup_customer</code> (<code>db/05_demo_connectors.sql</code>) already exist. Write <code>create_appointment</code> from the example in the <a href="../../modules/m2-data.html#connectors">Module 2 concepts</a>, register it, and test in the designer region: the Test tab then calls the real lists.</p>
+<h2 id="stretch-tasks">Stretch tasks</h2>
+<ul><li>Add a Condition after the lookup that greets returning customers with a different message.</li><li>Put <code>{{customer_name}}</code> into the summary intro text.</li><li>Make the date question refuse weekends with a server check <code>check_weekday</code> (write it in PL/SQL if you have a database).</li></ul>
+    <footer class="pager"><a class="pn prev" href="../modules/m2-data.html"><small>← Previous</small>Module 2 · Data and integration</a><a class="pn next" href="../labs/L05.html"><small>Next →</small>L5 · Find, change and save a record</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

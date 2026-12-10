@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build conversational forms with FlowChat · FlowChat developer course</title>
+<link rel="stylesheet" href="assets/training.css">
+</head>
+<body data-page="index">
+<header class="top">
+  <a class="brand" href="index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="index.html" class="on">Home</a><a href="setup.html">Setup</a><a href="modules/m1-foundations.html">Module 1</a><a href="modules/m2-data.html">Module 2</a><a href="modules/m3-ai.html">Module 3</a><a href="modules/m4-operations.html">Module 4</a><a href="labs/index.html">Labs</a><a href="quick-reference.html">Reference</a><a href="quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#what-you-will-be-able-to-do">What you will be able to do</a><a href="#how-the-course-works">How the course works</a><a href="#before-you-start">Before you start</a><a href="#prerequisites">Prerequisites</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Developer course</div>
+      <h1>Build conversational forms with FlowChat</h1>
+      
+    </div>
+    <p>FlowChat turns a form into a short conversation. You draw the conversation as a <strong>flow</strong> in the FlowChat Designer. The FlowChat engine then runs it in a chat widget, either in the browser or in Oracle (<code>FC_ENGINE</code>), checking every answer the same way a form would.</p>
+<p>This course takes an APEX or PL/SQL developer from their first flow to running flows in production. Every lab runs in your browser against test data, so you don't need a database until the optional APEX parts.</p>
+<h2 id="what-you-will-be-able-to-do">What you will be able to do</h2>
+<ul><li>Design a flow with questions, checks, branches and menus, and test it without leaving the designer.</li><li>Connect it to your data: lookup lists from SQL, records you search and update, PL/SQL connectors, REST APIs.</li><li>Add AI where it helps: an <strong>Understand</strong> step that fills several questions from one sentence, or an <strong>Agent</strong> that works toward a goal with tools.</li><li>Publish versions, move flows between environments as packages, read the Activity statistics and support conversations in production.</li></ul>
+<h2 id="how-the-course-works">How the course works</h2>
+<div class="tbl"><table><thead><tr><th>Module</th><th>You learn</th><th>Labs</th><th>Time</th></tr></thead><tbody><tr><td><a href="modules/m1-foundations.html">1. Foundations</a></td><td>How a flow runs, the designer, steps, input types, checks, branches</td><td><a href="labs/L01.html">L1</a> · <a href="labs/L02.html">L2</a> · <a href="labs/L03.html">L3</a></td><td>½ day</td></tr><tr><td><a href="modules/m2-data.html">2. Data and integration</a></td><td>Connectors, lookup lists, search and update, REST, line items and files</td><td><a href="labs/L04.html">L4</a> · <a href="labs/L05.html">L5</a> · <a href="labs/L06.html">L6</a> · <a href="labs/L07.html">L7</a></td><td>½ day</td></tr><tr><td><a href="modules/m3-ai.html">3. AI steps</a></td><td>Model providers, Understand, Agent, tools, skills, guardrails</td><td><a href="labs/L08.html">L8</a> · <a href="labs/L09.html">L9</a></td><td>½ day</td></tr><tr><td><a href="modules/m4-operations.html">4. Operations</a></td><td>Publishing, versions, packages, Activity, history, retention, debugging</td><td><a href="labs/L10.html">L10</a> · <a href="labs/L11.html">L11</a> · <a href="labs/L12.html">L12 capstone</a></td><td>½ day</td></tr></tbody></table></div>
+<p>The course takes about two days with an instructor, or four to five days if you work through it on your own.</p>
+<p>Each module has a <strong>concepts page</strong> (read it first, about 30 minutes), then <strong>labs</strong> (30 to 60 minutes each). Every lab comes with:</p>
+<ul><li>a <strong>starting flow</strong> (<code>start.json</code>) to open in the designer and a <strong>solution</strong> (<code>solution.json</code>) to compare with when you are done;</li><li><strong>checkpoints</strong> you tick as you go (they are saved in this browser);</li><li>an <strong>automated check</strong> that runs your exported flow through the real engine:</li></ul>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L02 C:\Users\me\Downloads\equipment_request.json</code></pre></div>
+<p>Each module ends with a short quiz. The whole course quiz is on the <a href="quiz.html">Quiz</a> page.</p>
+<h2 id="before-you-start">Before you start</h2>
+<ol><li>Follow <a href="setup.html">Setup</a> (10 minutes): start a local web server and open the designer.</li><li>Keep the <a href="quick-reference.html">Quick reference</a> open in another tab.</li><li>Start with <a href="modules/m1-foundations.html">Module 1</a>.</li></ol>
+<aside class="callout note"><div class="ct">For instructors</div><p><a href="instructor-notes.html">Instructor notes</a> has timings, demo scripts, answers to the stretch tasks and common problems. <a href="apex-setup.html">APEX setup</a> prepares a shared database for the optional labs.</p></aside>
+<h2 id="prerequisites">Prerequisites</h2>
+<ul><li>Comfortable with Oracle APEX page items and PL/SQL. For the integration labs, you should know what a REST API is.</li><li>A Windows, macOS or Linux PC with a modern browser, plus <strong>Node.js 18+</strong> (for the lab checker) and <strong>Python 3</strong> or any static web server.</li><li>For the optional APEX parts: an APEX 23.2+ workspace where FlowChat is installed (see <a href="apex-setup.html">APEX setup</a>).</li></ul>
+    <footer class="pager"><span></span><a class="pn next" href="setup.html"><small>Next →</small>Set up your machine</a></footer>
+  </main>
+</div>
+<script src="assets/training.js"></script>
+</body>
+</html>

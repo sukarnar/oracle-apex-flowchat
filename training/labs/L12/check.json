@@ -1,0 +1,268 @@
+{
+  "title": "Capstone: business trip pre-approval",
+  "mocks": {
+    "connectors": {
+      "check_trip_dates": [
+        {
+          "match": {
+            "value": "2030-05-01"
+          },
+          "reply": {
+            "valid": false,
+            "message": "You come back before you leave. Please check the dates."
+          }
+        },
+        {
+          "reply": {
+            "valid": true
+          }
+        }
+      ],
+      "create_trip_request": {
+        "ok": true,
+        "slots": {
+          "reference": "TRV-5512"
+        }
+      }
+    }
+  },
+  "requires": [
+    {
+      "type": "ask",
+      "slot": "destination",
+      "optionsFrom": "countries",
+      "why": "R1 · Destination comes from the countries lookup list"
+    },
+    {
+      "type": "ask",
+      "slot": "depart_date",
+      "kind": "date",
+      "minDate": "today",
+      "why": "R2 · Departure is a date, today or later"
+    },
+    {
+      "type": "ask",
+      "slot": "return_date",
+      "validator": "server",
+      "why": "R3 · Return date is checked by check_trip_dates"
+    },
+    {
+      "type": "ask",
+      "slot": "purpose",
+      "kind": "choice",
+      "why": "R4 · Purpose is a choice"
+    },
+    {
+      "type": "repeat",
+      "slot": "travellers",
+      "why": "R5 · Travellers are collected with a Repeat"
+    },
+    {
+      "type": "ask",
+      "slot": "budget",
+      "kind": "number",
+      "max": 50000,
+      "why": "R6 · Budget is a number up to 50,000"
+    },
+    {
+      "type": "ask",
+      "slot": "justification",
+      "why": "R7 · Over $5,000 asks for a justification"
+    },
+    {
+      "type": "ask",
+      "slot": "manager_email",
+      "kind": "email",
+      "why": "R7 · … and the approver email"
+    },
+    {
+      "type": "submit",
+      "connector": "create_trip_request",
+      "why": "R8 · Submits with create_trip_request"
+    },
+    {
+      "type": "email",
+      "to": "{{manager_email}}",
+      "why": "R9 · Emails the approver"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a $1,200 trip: no justification, no email, reference shown",
+      "steps": [
+        {
+          "say": "India"
+        },
+        {
+          "say": "2030-05-04"
+        },
+        {
+          "say": "2030-05-08"
+        },
+        {
+          "say": "Client visit"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "say": "1200"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "destination": "IN",
+          "purpose": "CLIENT",
+          "justification": null
+        },
+        "emails": 0,
+        "text": [
+          "TRV-5512"
+        ]
+      }
+    },
+    {
+      "name": "a $9,000 trip: asks justification and approver, emails the approver",
+      "steps": [
+        {
+          "say": "India"
+        },
+        {
+          "say": "2030-05-04"
+        },
+        {
+          "say": "2030-05-08"
+        },
+        {
+          "say": "Client visit"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "say": "9000"
+        },
+        {
+          "say": "Signing the annual contract with our largest client"
+        },
+        {
+          "say": "boss@example.com"
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "emails": 1,
+        "slots": {
+          "manager_email": "boss@example.com"
+        }
+      },
+      "hint": "After the Submit, a Condition (budget > 5000) → Email to {{manager_email}} → End."
+    },
+    {
+      "name": "a return date before departure is refused",
+      "steps": [
+        {
+          "say": "India"
+        },
+        {
+          "say": "2030-05-04"
+        },
+        {
+          "say": "2030-05-01"
+        }
+      ],
+      "expect": {
+        "await": "ask_return",
+        "text": [
+          "come back before you leave"
+        ]
+      }
+    },
+    {
+      "name": "a short justification is refused",
+      "steps": [
+        {
+          "say": "India"
+        },
+        {
+          "say": "2030-05-04"
+        },
+        {
+          "say": "2030-05-08"
+        },
+        {
+          "say": "Client visit"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "say": "9000"
+        },
+        {
+          "say": "client"
+        }
+      ],
+      "expect": {
+        "await": "ask_justification"
+      }
+    },
+    {
+      "name": "over 50,000 is refused",
+      "steps": [
+        {
+          "say": "India"
+        },
+        {
+          "say": "2030-05-04"
+        },
+        {
+          "say": "2030-05-08"
+        },
+        {
+          "say": "Client visit"
+        },
+        {
+          "say": "Priya Shah"
+        },
+        {
+          "say": "priya.shah@example.com"
+        },
+        {
+          "say": "done"
+        },
+        {
+          "say": "60000"
+        }
+      ],
+      "expect": {
+        "await": "ask_budget"
+      }
+    }
+  ]
+}

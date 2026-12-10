@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L11 · Read Activity and fix the drop-off · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/L11">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap has-toc">
+  <nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div><a href="#part-a-read-the-numbers">Part A · Read the numbers</a><a href="#part-b-read-transcripts">Part B · Read transcripts</a><a href="#part-c-fix-the-flow">Part C · Fix the flow</a><a href="#part-d-check">Part D · Check</a><a href="#part-e-housekeeping-admin">Part E · Housekeeping (Admin)</a><a href="#discussion">Discussion</a></nav>
+  <main>
+    <div class="hero">
+      <div class="kicker">Module 4 · Lab</div>
+      <h1>L11 · Read Activity and fix the drop-off</h1>
+      <div class="meta"><span class="pill">⏱ 45 minutes</span><span class="pill progress" id="cpProgress" hidden></span></div>
+    </div>
+    <p><strong>Goal:</strong> use the Activity tab to find out where people give up on the <em>Loan application</em> and why some conversations fail, read a transcript, then fix the flow and protect the sensitive answers.</p>
+<p><strong>You will practise</strong> reading Activity tiles, drop-off and slow-question lists, canvas badges and transcripts, then making targeted fixes: a Note, input hints, PII settings and an error message.</p>
+<p><strong>Files:</strong> <code>training/labs/L11/start.json</code> (the <code>loan_application</code> sample) · <code>solution.json</code> · the simulated database has 64 recent conversations of this flow</p>
+<h2 id="part-a-read-the-numbers">Part A · Read the numbers</h2>
+<ol><li>Open <strong>http://localhost:8765/tests/apex-designer-db-test.html</strong> and click <strong>Reset fake database</strong>.</li><li><strong>Open…</strong> › <code>loan_application</code> (published).</li><li>Open the <strong>Activity</strong> tab and use the <strong>last 30 days</strong>. Write down:</li></ol>
+<div class="tbl"><table><thead><tr><th>Question</th><th>Your answer</th></tr></thead><tbody><tr><td>How many conversations?</td><td></td></tr><tr><td>Completion rate?</td><td></td></tr><tr><td>Median time to complete?</td><td></td></tr><tr><td>How many stopped, how many failed?</td><td></td></tr><tr><td>Which step do most stopped conversations end at?</td><td></td></tr><tr><td>Which question is slowest to answer?</td><td></td></tr></tbody></table></div>
+<ol><li>Click <strong>Show on canvas</strong>. Each step gets <em>reached</em> and <em>stopped</em> counts. Find the step with the most stops.</li></ol>
+<aside class="callout check"><div class="ct">What you should see</div><p>The <strong>annual income</strong> question (<code>ask_income</code>) is both the slowest question and the most common place people stop. Several conversations <strong>failed</strong> at <code>submit_app</code>.</p></aside>
+<h2 id="part-b-read-transcripts">Part B · Read transcripts</h2>
+<ol><li>Click <strong>Browse conversations…</strong> (you are an Admin tab user on this page).</li><li>Filter on <strong>Failed</strong> and open one. The last event shows the error from the connector: <em>Credit check service is not available</em>. The person was left on an error with no explanation.</li><li>Filter on <strong>Stopped</strong> and open one that stopped at the income question. Notice the answers: income and phone already show as <code>[redacted]</code>, because the sample marks them as hidden. In your own flows you set that up yourself.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L11:0"> <span>I found the drop-off step and the failure reason</span></label></li></ol>
+<h2 id="part-c-fix-the-flow">Part C · Fix the flow</h2>
+<p>Open <code>training/labs/L11/start.json</code> in the designer (file mode is fine, or keep working in database mode).</p>
+<ol><li><strong>Explain the income question.</strong> On <em>ask_income</em>, set <strong>Note</strong> to <code>We use this only for the affordability check, and it is never shown in our logs. A rough figure is fine, for example 85k.</code> and <strong>Placeholder</strong> to <code>e.g. 85000 or 85k</code>.</li><li><strong>Protect it.</strong> On <em>ask_income</em>, set <strong>In logs</strong> to <em>Redact it (PII)</em>. On <em>ask_phone</em>, set <strong>In logs</strong> to <em>Show only the last 4 characters</em>.</li><li><strong>Handle the failure.</strong> Add a Message <code>submit_failed</code>: <code>Sorry, our credit check service isn't available right now, so I couldn't send your application. Your answers are kept: please try again in a few minutes.</code> Make it go to <em>review</em>, and connect <strong>submit_app › error</strong> → submit_failed.</li><li>In <strong>Test</strong>, set the <code>create_application</code> mock to <strong>Failure</strong> and confirm. Your message appears, and you're back on the summary with every answer kept.</li><li class="cp"><label><input type="checkbox" data-cp="labs/L11:1"> <span>Checklist: 0 errors</span></label></li></ol>
+<h2 id="part-d-check">Part D · Check</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L11 $HOME\Downloads\loan_application.json</code></pre></div>
+<ul><li class="cp"><label><input type="checkbox" data-cp="labs/L11:2"> <span>The checker says PASS</span></label></li></ul>
+<h2 id="part-e-housekeeping-admin">Part E · Housekeeping (Admin)</h2>
+<ol><li>On the <strong>Admin</strong> tab, open <strong>Retention</strong>.</li><li>Enter <strong>7 days</strong> and click <strong>Check what would be deleted</strong>. Read the counts of conversations, events and files.</li><li>Look at the nightly job SQL it shows. In a real database you would run it once as the FlowChat schema (it needs CREATE JOB).</li><li>(Optional) Delete, confirm, and see the Activity numbers drop. Then <strong>Reset fake database</strong>.</li></ol>
+<h2 id="discussion">Discussion</h2>
+<ul><li>What else could reduce stops at the income question? (Ask it later; ask for a range instead of an amount; explain the threshold first.)</li><li>Who should see transcripts in your organisation, and for how long should you keep them?</li><li>What would you put in the connector so its errors are friendlier? (Return <code>{&quot;ok&quot;: false, &quot;message&quot;: &quot;…&quot;}</code> instead of raising an exception.)</li></ul>
+    <footer class="pager"><a class="pn prev" href="../labs/L10.html"><small>← Previous</small>L10 · Ready for production</a><a class="pn next" href="../labs/L12.html"><small>Next →</small>L12 · Capstone: business trip pre-approval</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

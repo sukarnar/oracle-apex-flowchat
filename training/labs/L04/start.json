@@ -1,0 +1,50 @@
+{
+  "flowId": "branch_appointment",
+  "version": 1,
+  "name": "Branch appointment",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Hi! Let's book you an appointment at one of our branches.",
+      "next": "ask_email"
+    },
+    {
+      "id": "ask_email",
+      "type": "ask",
+      "slot": "email",
+      "label": "Email",
+      "prompt": "What's your email address?",
+      "input": {
+        "kind": "email"
+      },
+      "next": "ask_date"
+    },
+    {
+      "id": "ask_date",
+      "type": "ask",
+      "slot": "visit_date",
+      "label": "Date",
+      "prompt": "Which day would you like to come in?",
+      "input": {
+        "kind": "date",
+        "minDate": "tomorrow"
+      },
+      "next": "review"
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Please check your appointment:",
+      "confirmLabel": "Book it",
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Your appointment is booked."
+    }
+  ]
+}

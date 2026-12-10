@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labs · FlowChat developer course</title>
+<link rel="stylesheet" href="../assets/training.css">
+</head>
+<body data-page="labs/index">
+<header class="top">
+  <a class="brand" href="../index.html"><span class="logo">FC</span> FlowChat developer course</a>
+  <nav class="main"><a href="../index.html">Home</a><a href="../setup.html">Setup</a><a href="../modules/m1-foundations.html">Module 1</a><a href="../modules/m2-data.html">Module 2</a><a href="../modules/m3-ai.html">Module 3</a><a href="../modules/m4-operations.html">Module 4</a><a href="../labs/index.html" class="on">Labs</a><a href="../quick-reference.html">Reference</a><a href="../quiz.html">Quiz</a></nav>
+  <button type="button" class="theme" id="themeBtn" title="Light / dark">◐</button>
+</header>
+<div class="wrap">
+  
+  <main>
+    <div class="hero">
+      <div class="kicker">All labs</div>
+      <h1>Labs</h1>
+      
+    </div>
+    <p>Every lab has a starting flow, a solution and an automated check in <code>training/labs/Lnn/</code>. Open <code>start.json</code> in the designer with <strong>Open…</strong>, follow the lab sheet, then <strong>Export JSON</strong> and run the checker. Labs L1–L3 extend one flow; the others start fresh.</p>
+<div class="tbl"><table><thead><tr><th>Lab</th><th>Topic</th><th>You build</th><th>Time</th><th>Needs</th></tr></thead><tbody><tr><td><a href="../L01.html">L1</a></td><td>Your first flow</td><td>Equipment request: Message, Ask, Summary, End</td><td>30 min</td><td>Designer</td></tr><tr><td><a href="../L02.html">L2</a></td><td>Input types and checks</td><td>Email, Choice, Number, Date, regex, optional</td><td>45 min</td><td>Designer</td></tr><tr><td><a href="../L03.html">L3</a></td><td>Branches, menus and corrections</td><td>Menu, Conditions, Back/Edit replay</td><td>45 min</td><td>Designer</td></tr><tr><td><a href="../L04.html">L4</a></td><td>Lookup lists, connectors and submit</td><td>Branch appointment with lists and a Submit</td><td>60 min</td><td>Designer (APEX optional)</td></tr><tr><td><a href="../L05.html">L5</a></td><td>Find, change and save a record</td><td>Update a loan application</td><td>60 min</td><td>Designer</td></tr><tr><td><a href="../L06.html">L6</a></td><td>Call a REST API</td><td>Currency rates with 404/error handling</td><td>45 min</td><td>Designer (APEX optional)</td></tr><tr><td><a href="../L07.html">L7</a></td><td>Line items and file answers</td><td>Expense claim with Repeat and upload</td><td>45 min</td><td>Designer</td></tr><tr><td><a href="../L08.html">L8</a></td><td>Understand</td><td>Leave request filled from one sentence</td><td>40 min</td><td>Designer (model optional)</td></tr><tr><td><a href="../L09.html">L9</a></td><td>Agent with a tool and a skill</td><td>Leave assistant</td><td>60 min</td><td>Designer (model optional)</td></tr><tr><td><a href="../L10.html">L10</a></td><td>Ready for production</td><td>Bindings, PII, publish, versions, package</td><td>60 min</td><td>Designer + simulated database</td></tr><tr><td><a href="../L11.html">L11</a></td><td>Read Activity, fix the drop-off</td><td>Improve the loan application from real statistics</td><td>45 min</td><td>Simulated database</td></tr><tr><td><a href="../L12.html">L12</a></td><td>Capstone</td><td>Business trip pre-approval from a specification</td><td>90 min</td><td>Designer</td></tr></tbody></table></div>
+<h2 id="running-the-checker">Running the checker</h2>
+<div class="code"><button type="button" class="copy" title="Copy">Copy</button><pre data-lang="powershell"><code>node training/check.js L05 $HOME\Downloads\update_loan.json</code></pre></div>
+<ul><li>✓ lines passed; ✗ lines tell you what is missing, often with a <strong>Hint</strong>.</li><li><code>--verbose</code> prints the conversations the checker had with your flow.</li><li>Without a file, it checks the lab's solution: <code>node training/check.js L05</code>.</li><li><code>node training/check.js --all</code> checks every solution (instructors run this after updating FlowChat).</li></ul>
+<p>The checker reads the same flow JSON the engine runs and talks to it through the real FlowChat engine with test doubles. It doesn't care about layout or wording, except where a lab asks for a particular message.</p>
+<aside class="callout tip"><div class="ct">Stuck?</div><p>Compare your flow with <code>solution.json</code>: open both in the <strong>JSON</strong> tab, or use a diff tool. The solution is one good answer, not the only one. If the checker passes, your flow is right.</p></aside>
+    <footer class="pager"><a class="pn prev" href="../setup.html"><small>← Previous</small>Set up your machine</a><a class="pn next" href="../labs/L01.html"><small>Next →</small>L1 · Your first flow</a></footer>
+  </main>
+</div>
+<script src="../assets/training.js"></script>
+</body>
+</html>

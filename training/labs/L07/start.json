@@ -1,0 +1,32 @@
+{
+  "flowId": "expense_claim_lab",
+  "version": 1,
+  "name": "Expense claim",
+  "start": "welcome",
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "welcome",
+      "type": "message",
+      "text": "Let's put your expense claim together.",
+      "next": "ask_employee"
+    },
+    {
+      "id": "ask_employee",
+      "type": "ask",
+      "slot": "employee",
+      "label": "Your name",
+      "prompt": "What's your name?",
+      "input": {
+        "kind": "text",
+        "minLength": 2
+      },
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "text": "Thanks {{employee}}!"
+    }
+  ]
+}
