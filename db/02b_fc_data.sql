@@ -1,6 +1,6 @@
 --------------------------------------------------------------------------------
 -- FC_DATA package (generic search / get / update for data sources). Safe to re-run.
--- Requires the tables from 02_data_sources.sql.
+-- Requires the tables from 02_data_sources.sql and 02d_data_totals.sql.
 --------------------------------------------------------------------------------
 create or replace package fc_data authid definer as
   ------------------------------------------------------------------------------
@@ -23,6 +23,16 @@ create or replace package fc_data authid definer as
                         p_original in json_object_t, p_changes in json_object_t,
                         p_context in json_object_t default null) return json_object_t;
   function is_updatable (p_source in varchar2, p_field in varchar2) return boolean;
+
+  -- Totals for the Chat step's summarise_<source> tool, built from the registry only (bound values, the
+  -- row filter applies; masked fields can't be grouped or totalled):
+  --   p_fn count | sum | avg | min | max; p_measure an AGGREGATABLE NUMBER field (not for count);
+  --   p_group_by a GROUPABLE field or null.
+  -- Returns {"groups": [{"group": "...", "value": n, "count": n}], "truncated": bool}, largest value first,
+  -- at most p_limit (50) groups. TABLE sources only.
+  function summarise_rows (p_source in varchar2, p_criteria in json_array_t, p_fn in varchar2, p_measure in varchar2,
+                           p_group_by in varchar2, p_limit in pls_integer default 50,
+                           p_context in json_object_t default null) return json_object_t;
 
   -- Identity proved by the conversation's latest Verify step (or null). FC_ENGINE sets it on every
   -- request. A row_filter can use it as :FC_VERIFIED, e.g.  upper(email) = upper(:FC_VERIFIED);
@@ -58,7 +68,9 @@ create or replace package body fc_data as
     searchable  fc_data_source_fields.searchable%type,
     search_ops  fc_data_source_fields.search_ops%type,
     updatable   fc_data_source_fields.updatable%type,
-    mask        fc_data_source_fields.mask%type
+    mask        fc_data_source_fields.mask%type,
+    groupable   varchar2(1),
+    aggregatable varchar2(1)
   );
   type t_fields is table of t_field index by varchar2(100);
 
@@ -111,6 +123,8 @@ create or replace package body fc_data as
       p_fields(r.field).search_ops := r.search_ops;
       p_fields(r.field).updatable  := r.updatable;
       p_fields(r.field).mask       := r.mask;
+      p_fields(r.field).groupable  := r.groupable;
+      p_fields(r.field).aggregatable := r.aggregatable;
     end loop;
   end load_source;
 
@@ -201,6 +215,45 @@ create or replace package body fc_data as
     return false;
   end is_updatable;
 
+  -- " and ..." conditions for search criteria (searchable fields and their operators only), binds :c0, :c1, ...
+  function where_sql (p_fields in t_fields, p_criteria in json_array_t, p_binds in out nocopy t_binds) return varchar2 is
+    l_where  varchar2(32767);
+    l_c      json_object_t;
+    l_field  varchar2(100);
+    l_op     varchar2(20);
+    l_val    varchar2(4000);
+    l_col    varchar2(130);
+  begin
+    if p_criteria is null then return null; end if;
+    for i in 0 .. p_criteria.get_size - 1 loop
+      l_c     := treat(p_criteria.get(i) as json_object_t);
+      l_field := jstr(l_c, 'field');
+      l_op    := nvl(jstr(l_c, 'op'), 'eq');
+      l_val   := jstr(l_c, 'value');
+      if l_field is null or not p_fields.exists(l_field) or p_fields(l_field).searchable <> 'Y'
+         or instr(',' || replace(p_fields(l_field).search_ops, ' ') || ',', ',' || l_op || ',') = 0 then
+        raise_application_error(-20041, 'Field "' || l_field || '" cannot be searched with "' || l_op || '".');
+      end if;
+      l_col := p_fields(l_field).col;
+      if p_fields(l_field).data_type = 'VARCHAR2' then
+        if l_op in ('starts', 'contains') then
+          l_val := replace(replace(replace(l_val, '\', '\\'), '%', '\%'), '_', '\_');
+          l_val := case l_op when 'contains' then '%' end || l_val || '%';
+          l_where := l_where || ' and upper(' || l_col || ') like upper(:c' || i || ') escape ''\''';
+        else
+          l_where := l_where || ' and upper(' || l_col || ') ' ||
+                     case l_op when 'gte' then '>=' when 'lte' then '<=' else '=' end || ' upper(:c' || i || ')';
+        end if;
+      else
+        l_where := l_where || ' and ' || l_col || ' ' ||
+                   case l_op when 'gte' then '>=' when 'lte' then '<=' else '=' end || ' ' ||
+                   bind_expr('c' || i, p_fields(l_field).data_type);
+      end if;
+      add_bind(p_binds, 'c' || i, l_val);
+    end loop;
+    return l_where;
+  end where_sql;
+
   function search_rows (p_source in varchar2, p_criteria in json_array_t, p_limit in pls_integer,
                         p_context in json_object_t default null) return json_array_t is
     l_src    fc_data_sources%rowtype;
@@ -232,32 +285,7 @@ create or replace package body fc_data as
       return json_array_t.parse(call_target(l_src.search_target, l_pay.to_clob));
     end if;
 
-    for i in 0 .. p_criteria.get_size - 1 loop
-      l_c     := treat(p_criteria.get(i) as json_object_t);
-      l_field := jstr(l_c, 'field');
-      l_op    := nvl(jstr(l_c, 'op'), 'eq');
-      l_val   := jstr(l_c, 'value');
-      if l_field is null or not l_fields.exists(l_field) or l_fields(l_field).searchable <> 'Y'
-         or instr(',' || replace(l_fields(l_field).search_ops, ' ') || ',', ',' || l_op || ',') = 0 then
-        raise_application_error(-20041, 'Field "' || l_field || '" cannot be searched with "' || l_op || '".');
-      end if;
-      l_col := l_fields(l_field).col;
-      if l_fields(l_field).data_type = 'VARCHAR2' then
-        if l_op in ('starts', 'contains') then
-          l_val := replace(replace(replace(l_val, '\', '\\'), '%', '\%'), '_', '\_');
-          l_val := case l_op when 'contains' then '%' end || l_val || '%';
-          l_where := l_where || ' and upper(' || l_col || ') like upper(:c' || i || ') escape ''\''';
-        else
-          l_where := l_where || ' and upper(' || l_col || ') ' ||
-                     case l_op when 'gte' then '>=' when 'lte' then '<=' else '=' end || ' upper(:c' || i || ')';
-        end if;
-      else
-        l_where := l_where || ' and ' || l_col || ' ' ||
-                   case l_op when 'gte' then '>=' when 'lte' then '<=' else '=' end || ' ' ||
-                   bind_expr('c' || i, l_fields(l_field).data_type);
-      end if;
-      add_bind(l_binds, 'c' || i, l_val);
-    end loop;
+    l_where := where_sql(l_fields, p_criteria, l_binds);
     -- No criteria is only allowed when the source's row filter limits the rows (e.g. to :APP_USER),
     -- so a search can never return the whole table.
     if l_where is null and l_src.row_filter is null then
@@ -302,6 +330,93 @@ create or replace package body fc_data as
     end;
     return l_out;
   end search_rows;
+
+  function summarise_rows (p_source in varchar2, p_criteria in json_array_t, p_fn in varchar2, p_measure in varchar2,
+                           p_group_by in varchar2, p_limit in pls_integer default 50,
+                           p_context in json_object_t default null) return json_object_t is
+    l_src    fc_data_sources%rowtype;
+    l_fields t_fields;
+    l_binds  t_binds;
+    l_where  varchar2(32767);
+    l_fn     varchar2(10) := lower(nvl(p_fn, 'count'));
+    l_agg    varchar2(400);
+    l_grp    varchar2(400);
+    l_sql    varchar2(32767);
+    l_lim    pls_integer := greatest(1, least(nvl(p_limit, 50), 50));
+    l_cur    integer;
+    l_n      integer;
+    l_g      varchar2(4000);
+    l_v      number;
+    l_cnt    number;
+    l_o      json_object_t;
+    l_arr    json_array_t := json_array_t();
+    l_out    json_object_t := json_object_t();
+  begin
+    load_source(p_source, l_src, l_fields);
+    if l_src.source_type = 'PLSQL' then
+      raise_application_error(-20043, 'Data source "' || p_source || '" cannot calculate totals (PL/SQL source).');
+    end if;
+    if l_fn not in ('count', 'sum', 'avg', 'min', 'max') then
+      raise_application_error(-20043, 'Unknown function "' || p_fn || '".');
+    end if;
+    if l_fn = 'count' then
+      l_agg := 'count(*)';
+    else
+      if p_measure is null or not l_fields.exists(p_measure) or l_fields(p_measure).aggregatable <> 'Y'
+         or l_fields(p_measure).data_type <> 'NUMBER' or l_fields(p_measure).mask is not null then
+        raise_application_error(-20043, 'Field "' || p_measure || '" cannot be totalled.');
+      end if;
+      l_agg := case l_fn when 'avg' then 'round(avg(' || l_fields(p_measure).col || '), 2)'
+                         else l_fn || '(' || l_fields(p_measure).col || ')' end;
+    end if;
+    if p_group_by is not null then
+      if not l_fields.exists(p_group_by) or l_fields(p_group_by).groupable <> 'Y' or l_fields(p_group_by).mask is not null then
+        raise_application_error(-20043, 'Field "' || p_group_by || '" cannot be grouped by.');
+      end if;
+      l_grp := case l_fields(p_group_by).data_type when 'DATE' then 'to_char(' || l_fields(p_group_by).col || ', ''YYYY-MM-DD'')'
+                                                    else 'to_char(' || l_fields(p_group_by).col || ')' end;
+    end if;
+    l_where := where_sql(l_fields, p_criteria, l_binds);
+    if l_where is null and l_src.row_filter is null then
+      raise_application_error(-20042, 'Totals with no criteria need a row filter on data source "' || p_source || '".');
+    end if;
+    l_sql := 'select fc_grp, fc_val, fc_cnt from (select ' || nvl(l_grp, 'null') || ' fc_grp, ' || l_agg || ' fc_val, count(*) fc_cnt'
+          || ' from ' || dbms_assert.qualified_sql_name(l_src.object_name) || ' t where 1 = 1' || l_where || filter_sql(l_src)
+          || case when l_grp is not null then ' group by ' || l_grp end
+          || ' order by 2 desc nulls last) where rownum <= ' || to_char(l_lim + 1);
+    l_cur := dbms_sql.open_cursor;
+    begin
+      dbms_sql.parse(l_cur, l_sql, dbms_sql.native);
+      bind_all(l_cur, l_sql, l_binds);
+      dbms_sql.define_column(l_cur, 1, l_g, 4000);
+      dbms_sql.define_column(l_cur, 2, l_v);
+      dbms_sql.define_column(l_cur, 3, l_cnt);
+      l_n := dbms_sql.execute(l_cur);
+      while dbms_sql.fetch_rows(l_cur) > 0 loop
+        dbms_sql.column_value(l_cur, 1, l_g);
+        dbms_sql.column_value(l_cur, 2, l_v);
+        dbms_sql.column_value(l_cur, 3, l_cnt);
+        if l_arr.get_size >= l_lim then
+          l_out.put('truncated', true);
+          exit;
+        end if;
+        l_o := json_object_t();
+        if l_grp is not null then
+          if l_g is null then l_o.put_null('group'); else l_o.put('group', l_g); end if;
+        end if;
+        if l_v is null then l_o.put_null('value'); else l_o.put('value', l_v); end if;
+        l_o.put('count', l_cnt);
+        l_arr.append(l_o);
+      end loop;
+      dbms_sql.close_cursor(l_cur);
+    exception when others then
+      if dbms_sql.is_open(l_cur) then dbms_sql.close_cursor(l_cur); end if;
+      raise;
+    end;
+    l_out.put('groups', l_arr);
+    if not l_out.has('truncated') then l_out.put('truncated', false); end if;
+    return l_out;
+  end summarise_rows;
 
   function lov_options (p_lov in varchar2, p_params in json_object_t,
                         p_context in json_object_t default null) return json_array_t is

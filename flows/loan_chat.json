@@ -1,0 +1,31 @@
+{
+  "flowId": "loan_chat",
+  "version": 1,
+  "name": "Loan questions (chat)",
+  "start": "ask_email",
+  "piiSlots": [],
+  "bindings": {},
+  "nodes": [
+    { "id": "ask_email", "type": "ask", "slot": "email", "label": "Email", "pii": true,
+      "prompt": "Hi! Which email address did you apply with?", "input": { "kind": "email" }, "next": "chat", "ui": { "x": 0, "y": 0 } },
+    { "id": "chat", "type": "chat", "provider": "corp_llm",
+      "persona": "You are the loans assistant of Example Bank.",
+      "instructions": "The user applied with the email in the known values. Look up only applications with that email. Answer briefly and say which reference you mean. Never promise approval.",
+      "intro": "Thanks! Ask me anything about your loan applications.",
+      "suggestions": ["Which applications do I have?", "What is the status of my latest application?"],
+      "data": [ { "source": "loan_apps" } ],
+      "inputs": ["email"],
+      "transcriptSlot": "chat_summary",
+      "exits": [
+        { "name": "change_details", "description": "the user wants to change an application (amount, phone, start date)", "next": "to_update" },
+        { "name": "talk_to_person", "description": "the user asks for a person, or is unhappy", "next": "handoff" }
+      ],
+      "next": "thanks", "onError": "fallback",
+      "errorMessage": "Sorry, the assistant isn't available right now.",
+      "ui": { "x": 0, "y": 150 } },
+    { "id": "to_update", "type": "end", "text": "To change an application, use the Update application form. It finds your application and checks every change.", "ui": { "x": -300, "y": 320 } },
+    { "id": "handoff", "type": "end", "text": "A colleague will call you back within one working day.", "ui": { "x": -60, "y": 320 } },
+    { "id": "thanks", "type": "end", "text": "Thanks for chatting. Have a good day!", "ui": { "x": 180, "y": 320 } },
+    { "id": "fallback", "type": "end", "text": "Please call us on 0800 000 000.", "ui": { "x": 420, "y": 320 } }
+  ]
+}

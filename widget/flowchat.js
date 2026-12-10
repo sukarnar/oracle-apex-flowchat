@@ -244,12 +244,24 @@
     '.btn.primary{background:var(--fc-accent);border-color:var(--fc-accent);color:var(--fc-accent-text);font-weight:500}',
     '.btn:disabled{opacity:.55;cursor:default}',
     '.send{width:42px;padding:0;display:grid;place-items:center}.send svg{width:18px;height:18px}',
+    '.clip{width:38px;padding:0;display:grid;place-items:center;flex:none}.clip svg{width:18px;height:18px}.clip:disabled{opacity:.45;cursor:not-allowed}',
+    '.clipnote{font-size:12px;margin:0 0 6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.clipnote .file{background:var(--fc-soft,#eef2f7);border-radius:10px;padding:2px 8px}',
+    '.clipnote.err{color:#b42318}',
     '.secret{flex:1;min-width:0;position:relative;display:flex}.secret input{padding-right:40px}',
     'input.masked{-webkit-text-security:disc;letter-spacing:.08em}',
     '.reveal{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:32px;height:32px;border:0;border-radius:8px;',
     'background:transparent;color:var(--fc-muted);cursor:pointer;display:grid;place-items:center}',
     '.reveal:hover{color:var(--fc-text)}.reveal:focus-visible{outline:2px solid var(--fc-accent)}.reveal svg{width:18px;height:18px}',
     '.chips{display:flex;flex-wrap:wrap;gap:8px}',
+    '.chips.suggest{margin-bottom:8px}.chips.suggest .chip{font-size:13px;padding:6px 11px;text-align:left}',
+    '.msg.stack{flex-direction:column;align-items:flex-start}',
+    '.cites{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 0 2px;max-width:85%}',
+    '.cite{font:inherit;font-size:.78em;border:1px solid var(--fc-border,#ccc);background:transparent;color:var(--fc-muted,#666);border-radius:10px;padding:1px 8px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.cite:hover,.cite[aria-expanded=true]{border-color:var(--fc-accent);color:var(--fc-accent)}',
+    '.cite-pane{margin:4px 0 0 2px;max-width:85%;font-size:.85em;border-left:3px solid var(--fc-accent);padding:4px 8px;background:rgba(127,127,127,.08);border-radius:0 6px 6px 0}',
+    '.cite-t{font-weight:600;margin-bottom:2px}.cite-x{white-space:pre-wrap}',
+    '.fb{display:flex;gap:2px;margin:2px 0 0 2px}.fbb{border:0;background:transparent;color:var(--fc-muted,#888);cursor:pointer;padding:3px 5px;border-radius:6px;line-height:0}',
+    '.fbb:hover{background:rgba(127,127,127,.12)}.fbb[aria-pressed=true]{color:var(--fc-accent)}.fbb svg{width:15px;height:15px}',
     '.chip{font:inherit;font-size:13.5px;padding:8px 13px;border-radius:999px;border:1px solid var(--fc-accent);background:transparent;color:var(--fc-accent);cursor:pointer}',
     '.chip:hover{background:var(--fc-accent);color:var(--fc-accent-text)}',
     '.tools{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}',
@@ -346,7 +358,10 @@
     if (!v) return '(skipped)';
     return a.redact === 'last4' ? '•••• ' + v.slice(-4) : '••••••••';
   }
+  var ICON_CLIP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
   var ICON_SEND ='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  var ICON_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v11H4V10zM7 10l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5.6a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 17.7 21H7"/></svg>';
+  var ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V3h3v11zM17 14l-4 8a2.5 2.5 0 0 1-2.5-2.5V15H4.9a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 6.3 3H17"/></svg>';
 
   function h(tag, cls, text) {
     var e = document.createElement(tag);
@@ -898,6 +913,44 @@
         m.append(dataCard(msg));
       } else if (msg.md) {
         m.append(mdRender(h('div', 'bubble md'), msg.text));
+        if (Array.isArray(msg.citations) && msg.citations.length) {
+          // Sources: a chip per citation; clicking one shows its excerpt below (clicking again hides it).
+          var cites = h('div', 'cites'), pane = h('div', 'cite-pane'), open = null;
+          m.classList.add('stack');
+          pane.hidden = true;
+          msg.citations.forEach(function (c) {
+            var chip = h('button', 'cite', '[' + c.n + '] ' + c.title + (c.heading ? ' › ' + c.heading : ''));
+            chip.type = 'button'; chip.title = 'Show the passage'; chip.setAttribute('aria-expanded', 'false');
+            chip.addEventListener('click', function () {
+              var same = open === chip;
+              cites.querySelectorAll('.cite').forEach(function (o) { o.setAttribute('aria-expanded', 'false'); });
+              open = same ? null : chip;
+              pane.hidden = same;
+              if (!same) {
+                chip.setAttribute('aria-expanded', 'true');
+                pane.textContent = '';
+                pane.append(h('div', 'cite-t', c.title + (c.heading ? ' › ' + c.heading : '')), h('div', 'cite-x', c.excerpt || ''));
+              }
+            });
+            cites.append(chip);
+          });
+          m.append(cites, pane);
+        }
+        if (msg.feedback) {
+          // A chat answer: thumbs up or down, recorded once (the engine keeps the last rating).
+          var fb = h('div', 'fb'), fbs = [];
+          [['up', ICON_UP, 'Helpful'], ['down', ICON_DOWN, 'Not helpful']].forEach((x) => {
+            var b = h('button', 'fbb'); b.type = 'button'; b.innerHTML = x[1];
+            b.setAttribute('aria-label', x[2]); b.title = x[2]; b.setAttribute('aria-pressed', 'false');
+            b.addEventListener('click', () => {
+              if (this._busy) return;
+              fbs.forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+              this.send({ command: 'feedback', node: msg.feedback.node, turn: msg.feedback.turn, rating: x[0] });
+            });
+            fbs.push(b); fb.append(b);
+          });
+          m.append(fb);
+        }
       } else {
         m.append(h('div', 'bubble', msg.text));
       }
@@ -960,6 +1013,42 @@
       draw();
       c.append(box, form);
       return inp;
+    }
+
+    // A chat that takes files: a paperclip next to the question box. The engine reads the file at once
+    // ({command: 'upload'}) and says whether it could; type, size and count are checked again there.
+    _renderAttach(c, at) {
+      var maxKb = Math.min(Number(at.maxSizeKb) || 5120, 20480), left = Number(at.left) || 0;
+      var note = h('div', 'clipnote hint');
+      (at.files || []).forEach(function (f) { note.append(h('span', 'file', '📎 ' + f)); });
+      if ((at.files || []).length || !left) {
+        if (!left) note.append(h('span', null, 'No more files in this chat.'));
+        c.append(note);
+      }
+      var inp = h('input'); inp.type = 'file'; inp.hidden = true;
+      if (at.accept) inp.accept = String(at.accept);
+      var b = h('button', 'btn clip'); b.type = 'button'; b.innerHTML = ICON_CLIP;
+      b.title = left ? 'Attach a file (' + String(at.accept || 'any type').replace(/,/g, ', ') + '; up to ' + kb(maxKb * 1024) + ')' : 'No more files in this chat';
+      b.setAttribute('aria-label', 'Attach a file');
+      b.disabled = !left;
+      var fail = (t) => { note.textContent = t; note.classList.add('err'); if (!note.parentNode) c.insertBefore(note, c.firstChild); };
+      b.addEventListener('click', () => inp.click());
+      inp.addEventListener('change', async () => {
+        var file = inp.files && inp.files[0];
+        if (!file) return;
+        if (!acceptOk(at.accept, file)) return fail('That type of file is not accepted here (' + at.accept + ').');
+        if (file.size > maxKb * 1024) return fail('That file is too big (limit ' + kb(maxKb * 1024) + ').');
+        if (!file.size) return fail('That file is empty.');
+        b.disabled = true;
+        try {
+          var data = await readBase64(file);
+          this.send({ command: 'upload', file: { name: file.name, mimeType: file.type || 'application/octet-stream', size: file.size, data: data } },
+                    '📎 ' + file.name + ' (' + kb(file.size) + ')');
+        } catch (e) { b.disabled = false; fail(e.message); }
+      });
+      var wrap = h('span'); wrap.style.display = 'contents';
+      wrap.append(inp, b);
+      return wrap;
     }
 
     // File answer: pick or drop one file; type and size are checked here and again on the server.
@@ -1099,8 +1188,20 @@
         });
         c.append(chips);
       } else {
+        if (a.suggestions && a.suggestions.length) {
+          // A chat's suggested questions: one tap asks it.
+          var sg = h('div', 'chips suggest');
+          a.suggestions.forEach((q) => {
+            var sb = h('button', 'chip', q); sb.type = 'button';
+            sb.addEventListener('click', () => this.send({ value: q }, q));
+            sg.append(sb);
+          });
+          c.append(sg);
+        }
         var form = h('form');
         var inp = h('input');
+        var clip = a.attach ? this._renderAttach(c, a.attach) : null;
+        if (clip) form.append(clip);
         inp.name = a.slot;
         inp.setAttribute('aria-label', a.label || a.slot);
         inp.autocomplete = spec.autocomplete || { email: 'email', applicant_name: 'name', phone: 'tel' }[a.slot] || 'off';

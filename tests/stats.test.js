@@ -104,4 +104,22 @@ test('engine: agent usage is kept in the session state, per agent step', async (
   assert.ok(u.ms >= 0);
 });
 
+test('chat figures: per Chat step, with usage, shares, exits and the most cited documents', () => {
+  const sessions = [
+    { id: 'a', v: 1, status: 'completed', c: '2026-12-01T10:00:00Z', u: '2026-12-01T10:05:00Z', usage: { chat: { calls: 3, in: 900, out: 60 } },
+      chat: { chat: { turns: 2, cited: 1, uncited: 0, unknown: 1, up: 1, down: 0, exits: { '(done)': 1 }, uploads: 1, uploadsFailed: 0, docs: { 'Leave policy': 1 } } } },
+    { id: 'b', v: 1, status: 'completed', c: '2026-12-02T10:00:00Z', u: '2026-12-02T10:05:00Z', usage: { chat: { calls: 2, in: 500, out: 40 }, helper: { calls: 1 } },
+      chat: { chat: { turns: 2, cited: 2, uncited: 0, unknown: 0, up: 0, down: 1, exits: { hr: 1 }, uploads: 0, uploadsFailed: 1, docs: { 'Leave policy': 1, Travel: 1 } } } }
+  ];
+  const s = S.summarize({ sessions, nodes: [], now: Date.parse('2026-12-03T00:00:00Z') });
+  assert.strictEqual(s.chats.length, 1);
+  const c = s.chats[0];
+  assert.deepStrictEqual([c.sessions, c.turns, c.calls, c.in, c.out, c.up, c.down, c.uploads, c.uploadsFailed], [2, 4, 5, 1400, 100, 1, 1, 1, 1]);
+  assert.strictEqual(c.citedShare, 0.75);
+  assert.strictEqual(c.unknownShare, 0.25);
+  assert.deepStrictEqual(c.docs[0], { title: 'Leave policy', count: 2 });
+  assert.deepStrictEqual(c.exits.map((e) => e.exit).sort(), ['(done)', 'hr']);
+  assert.deepStrictEqual(s.agents.map((a) => a.node), ['helper']);   // the chat is not listed again as an agent
+});
+
 setTimeout(() => console.log(passed + ' passed'), 200);

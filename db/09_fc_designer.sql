@@ -130,7 +130,7 @@ create or replace package body fc_designer as
     l_ports  constant sys.odcivarchar2list := sys.odcivarchar2list(
                'next', 'else', 'onNotFound', 'onSuccess', 'onError', 'found', 'notFound', 'tooMany', 'cancelled',
                'done', 'noChanges', 'saved', 'conflict', 'forbidden', 'error', 'verified', 'failed', 'none', 'partial');
-    l_types  constant varchar2(200) := ',message,ask,condition,lookup,summary,submit,end,verify,findRecord,changeFields,saveChanges,repeat,bulkUpdate,set,menu,email,teams,agent,rest,workflow,';
+    l_types  constant varchar2(300) := ',message,ask,condition,lookup,summary,submit,end,verify,findRecord,changeFields,saveChanges,repeat,bulkUpdate,set,menu,email,teams,agent,rest,workflow,understand,chat,';
     procedure err (p in varchar2) is
     begin
       if length(l_errs) > 3500 then return; end if;
@@ -164,7 +164,7 @@ create or replace package body fc_designer as
           check_target(jstr(l_n, 'id') || '.branch' || (b + 1), jstr(treat(l_br.get(b) as json_object_t), 'next'));
         end loop;
       end if;
-      if jstr(l_n, 'type') = 'agent' and l_n.has('exits') and l_n.get('exits').is_array then
+      if jstr(l_n, 'type') in ('agent', 'chat') and l_n.has('exits') and l_n.get('exits').is_array then
         l_br := l_n.get_array('exits');
         for b in 0 .. l_br.get_size - 1 loop
           check_target(jstr(l_n, 'id') || '.exit' || (b + 1), jstr(treat(l_br.get(b) as json_object_t), 'next'));
@@ -290,6 +290,8 @@ create or replace package body fc_designer as
         l_f.put('ops', f.search_ops);
         l_f.put('updatable', f.updatable = 'Y');
         if f.mask is not null then l_f.put('mask', f.mask); end if;
+        if f.groupable = 'Y' then l_f.put('groupable', true); end if;
+        if f.aggregatable = 'Y' then l_f.put('aggregatable', true); end if;
         l_flds.append(l_f);
       end loop;
       l_src.put('fields', l_flds);
@@ -401,8 +403,11 @@ create or replace package body fc_designer as
         if l_n > 0 and not column_exists(l_owner, l_obj, v_col) then
           l_warn.append('Column ' || v_col || ' (field ' || v_field || ') does not exist.');
         end if;
-        insert into fc_data_source_fields (source_id, field, column_name, data_type, searchable, search_ops, updatable, mask)
-        values (l_id, v_field, v_col, v_dtype, v_srch, v_ops, v_upd, v_mask);
+        insert into fc_data_source_fields (source_id, field, column_name, data_type, searchable, search_ops, updatable, mask,
+                                           groupable, aggregatable)
+        values (l_id, v_field, v_col, v_dtype, v_srch, v_ops, v_upd, v_mask,
+                case when jbool(l_f, 'groupable') then 'Y' else 'N' end,
+                case when jbool(l_f, 'aggregatable') and v_dtype = 'NUMBER' then 'Y' else 'N' end);
       end loop;
     end if;
 
@@ -506,11 +511,12 @@ create or replace package body fc_designer as
     l_o   json_object_t;
   begin
     l_arr := json_array_t();
-    for p in (select provider_id, model, tool_mode, description from fc_ai_providers where enabled = 'Y' order by provider_id) loop
+    for p in (select provider_id, model, tool_mode, is_internal, description from fc_ai_providers where enabled = 'Y' order by provider_id) loop
       l_o := json_object_t();
       l_o.put('id', p.provider_id);
       l_o.put('model', p.model);
       l_o.put('toolMode', p.tool_mode);
+      l_o.put('internal', p.is_internal = 'Y');
       l_o.put('description', p.description);
       l_arr.append(l_o);
     end loop;
@@ -807,6 +813,7 @@ create or replace package body fc_designer as
     l_r.credential_id := trim(jstr(p_def, 'credential'));
     l_r.wallet_path   := trim(jstr(p_def, 'wallet'));
     l_r.tool_mode     := case when jstr(p_def, 'toolMode') = 'json' then 'json' else 'native' end;
+    l_r.is_internal   := case when jbool(p_def, 'internal') then 'Y' else 'N' end;
     l_r.temperature   := num(p_def, 'temperature', 0.2);
     l_r.max_tokens    := num(p_def, 'maxTokens');
     l_r.timeout_secs  := num(p_def, 'timeout', 120);
@@ -877,6 +884,7 @@ create or replace package body fc_designer as
       l_o.put('credential', p.credential_id);
       l_o.put('wallet', p.wallet_path);
       l_o.put('toolMode', p.tool_mode);
+      l_o.put('internal', p.is_internal = 'Y');
       l_o.put('temperature', p.temperature);
       l_o.put('maxTokens', p.max_tokens);
       l_o.put('timeout', p.timeout_secs);
@@ -1361,6 +1369,12 @@ create or replace package body fc_designer as
           l_resp := json_object_t.parse(save_version(l_req, false));
           l_data := l_resp.get_object('data');
           l_o.put('version', l_data.get_number('version'));
+        elsif l_kind = 'collections' then
+          -- FC_KB (dynamic SQL); documents are uploaded on the Knowledge tab
+          l_req.put('id', l_id);
+          l_req.put('def', l_def);
+          execute immediate 'begin :r := fc_kb.designer(''kbSaveCollection'', :p, :adm, :u); end;'
+            using out l_clob, in l_req.to_clob, in case when g_admin = 'yes' then 'Y' else 'N' end, in current_user_name;
         elsif l_kind = 'sources' then
           l_req.put('id', l_id);
           l_req.put('def', l_def);
@@ -1391,7 +1405,8 @@ create or replace package body fc_designer as
         l_msg  := regexp_replace(sqlerrm, '^ORA-[0-9]+: (CONFLICT: |EXISTS: |INVALID: |IN_USE: )?', '');
         l_what := case l_kind when 'flows' then 'Flow' when 'sources' then 'Data source' when 'lovs' then 'Lookup list'
                               when 'tools' then 'Agent tool' when 'skills' then 'Agent skill' when 'connectors' then 'Connector'
-                              when 'endpoints' then 'REST API' when 'providers' then 'AI model' else 'Item ' || (i + 1) end
+                              when 'endpoints' then 'REST API' when 'providers' then 'AI model'
+                              when 'collections' then 'Document collection' else 'Item ' || (i + 1) end
                   || case when l_id is not null then ' "' || l_id || '"' end || ': ';
         if l_code between -20999 and -20000 then
           raise_application_error(l_code, case l_code when -20051 then 'CONFLICT: ' when -20052 then 'EXISTS: '
@@ -1434,7 +1449,8 @@ create or replace package body fc_designer as
     if l_flow is null then invalid('flowId missing.'); end if;
     for s in (select session_id, version, status, created_at, updated_at,
                      json_value(state, '$.current' returning varchar2(200) null on error) cur,
-                     json_query(state, '$.usage' returning clob null on error) usage
+                     json_query(state, '$.usage' returning clob null on error) usage,
+                     json_query(state, '$.chatStats' returning clob null on error) chat_stats
                 from fc_sessions
                where flow_id = l_flow and created_at >= l_from
                order by created_at desc
@@ -1449,6 +1465,7 @@ create or replace package body fc_designer as
       l_o.put('u', iso(s.updated_at));
       if s.cur is not null then l_o.put('node', s.cur); end if;
       if s.usage is not null then l_o.put('usage', json_object_t.parse(s.usage)); end if;
+      if s.chat_stats is not null then l_o.put('chat', json_object_t.parse(s.chat_stats)); end if;
       l_arr.append(l_o);
     end loop;
     l_out.put('sessions', l_arr);
@@ -1608,9 +1625,27 @@ create or replace package body fc_designer as
   end purge_now;
 
   ------------------------------------------------------------------------------
+  -- Knowledge tab: handled by FC_KB (dynamic SQL, so FC_DESIGNER compiles on databases without it).
+  function kb_call (p_action in varchar2, p_payload in clob) return clob is
+    l_r clob;
+  begin
+    begin
+      execute immediate 'begin :r := fc_kb.designer(:a, :p, :adm, :u); end;'
+        using out l_r, in p_action, in p_payload, in case when g_admin = 'yes' then 'Y' else 'N' end, in current_user_name;
+    exception when others then
+      if sqlcode = -6550 then   -- FC_KB is not installed
+        if p_action = 'kbList' then return ok(json_object_t('{"installed":false,"collections":[]}')); end if;
+        raise_application_error(-20050, 'INVALID: the knowledge base is not installed (run upgrade_phase_j.sql on a 23ai or 26ai database).');
+      end if;
+      raise;
+    end;
+    return ok(json_element_t.parse(l_r));
+  end kb_call;
+
   function dispatch (p_action in varchar2, p_payload in clob) return clob is
     l_in json_object_t;
   begin
+    if p_action like 'kb%' then return kb_call(p_action, p_payload); end if;
     if p_payload is null or dbms_lob.getlength(p_payload) = 0 then l_in := json_object_t();
     else l_in := json_object_t.parse(p_payload);
     end if;

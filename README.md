@@ -10,6 +10,8 @@ flows/      loan_application.json    sample "create" flow (collect answers, subm
             update_application.json  sample "search and update" flow (find, change, review, save)
             update_application_public.json  same, for public pages: verifies a one-time code first
             expense_claim.json       Phase E sample: line items (Repeat), a file answer, a PII answer, debug logging
+            loan_chat.json           sample: Chat step that answers questions about loan applications (data source, suggestions, exits)
+            policy_chat.json         sample: Chat step that answers from a document collection, with citations
             trip_booking.json        sample: new trip, change a saved one, or cancel one; contacts and destinations (Repeat), export/clearance questions, save, approval workflow
             flow.schema.json         JSON Schema for flow definitions
 designer/   index.html               visual flow designer (no dependencies)
@@ -26,10 +28,17 @@ db/         install.sql              first-time install: runs 01..07, 09..12 in 
             upgrade_phase_f.sql      upgrades with Phase F: Agent node (FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS)
             upgrade_phase_g.sql      upgrades with the REST call node (FC_REST_ENDPOINTS)
             upgrade_phase_h.sql      upgrades with agent cards (FC_AI_TOOLS.CARD, show_card)
+            upgrade_phase_i.sql      upgrades with the Chat step (FC_AI_PROVIDERS.IS_INTERNAL)
+            upgrade_phase_j.sql      adds the knowledge base for Chat documents (23ai / 26ai: FC_KB tables, FC_KB, FC_KB_INGEST job)
+            upgrade_phase_k.sql      Chat uploads (FC_KB.UPLOAD_JSON), totals (GROUPABLE / AGGREGATABLE, FC_DATA.SUMMARISE_ROWS), chat figures
+            26_kb_tables.sql         FC_KB_SETTINGS, FC_KB_COLLECTIONS, FC_KB_DOCUMENTS, FC_KB_CHUNKS (VECTOR)
+            27_fc_kb.sql             package FC_KB: ingest (UTL_TO_TEXT, UTL_TO_CHUNKS, VECTOR_EMBEDDING), retrieve, Knowledge tab API
+            28_kb_onnx_setup.sql     DBA guide: load an ONNX embedding model, set it, create the vector index
             reinstall_packages.sql   re-creates FC_DATA, FC_ENGINE, FC_DESIGNER only (upgrades, compile fixes)
             01_tables.sql            FC_FLOWS, FC_FLOW_VERSIONS, FC_CONNECTORS, FC_SESSIONS, FC_EVENTS, FC_FILES
             02_data_sources.sql      FC_DATA_SOURCES (+ fields) registry tables
             02c_lovs.sql             FC_LOVS: lookup lists for choice answers (SQL or PL/SQL)
+            02d_data_totals.sql      FC_DATA_SOURCE_FIELDS.GROUPABLE / AGGREGATABLE (Chat totals); re-runnable
             02b_fc_data.sql          FC_DATA package (search / get / update); re-runnable
             03/04_fc_engine.*        PL/SQL engine (server-authoritative)
             05_demo_connectors.sql   sample lookup / validator / submit connectors + demo tables
@@ -81,6 +90,11 @@ tests/      engine.test.js           node tests/engine.test.js
             rest.test.js             node tests/rest.test.js (REST call node: URL building, body template, mapping, routing, refusals, replay)
             workflow.test.js         node tests/workflow.test.js (Workflow node: parameters, date masks, id, errors, replay)
             trip.test.js             node tests/trip.test.js (trip_booking sample flow, end to end)
+            chat.test.js             node tests/chat.test.js (Chat step, scripted model: data search/get with masks, memory, exits, Done, limits, feedback, PII)
+            knowledge.test.js        node tests/knowledge.test.js (Chat documents: retrieval, numbered sources, search_documents, citations, roles)
+            kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
+            chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
+            chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
             apex-designer-db-test.html  designer in database mode against a fake FC_DESIGNER back end
@@ -1273,6 +1287,111 @@ It is a lighter choice than an Agent when the flow is fixed and you just want pe
   model works; a small, fast one is enough.
 - **In the designer:** the **Understand** palette item picks the provider and the questions it may fill.
   In Test, a fixed JSON reply (Test tab > Mocks) stands in for the model.
+
+### Chat step (a chatbot inside a flow)
+
+A **Chat** step is an open conversation with a model: the user asks questions until they tap **Done** (or
+type an end word such as "bye"). The model answers from the data sources, tools and skills you list, and can
+hand the user on to another step. A standalone chatbot is just a flow with one Chat step.
+
+```json
+{ "id": "chat", "type": "chat", "provider": "corp_llm",
+  "persona": "You are the loans assistant of Example Bank.",
+  "instructions": "Look up only applications with the user's email. Never promise approval.",
+  "intro": "Ask me anything about your loan applications.",
+  "suggestions": ["Which applications do I have?", "What is the status of my latest application?"],
+  "data": [ { "source": "loan_apps" } ], "inputs": ["email"], "transcriptSlot": "chat_summary",
+  "exits": [ { "name": "talk_to_person", "description": "the user asks for a person", "next": "handoff",
+               "fields": [ { "name": "callback_phone", "label": "Phone", "kind": "text", "pii": true } ] } ],
+  "next": "thanks", "onError": "fallback" }
+```
+
+- **Data** (`data`): for each FC_DATA_SOURCES entry the model gets `search_<source>` (filters on the
+  searchable fields, ops eq/starts/contains/gte/lte) and `get_<source>` (one record by key, shown to the user
+  as a card). It never writes SQL. Everything goes through FC_DATA, so the source's row filter (for example
+  `:APP_USER`) applies, and masked fields (`last4`) are masked before the model or the user sees them.
+  `allow` limits a source to `search` or `get`; `maxRows` (default 10, at most 25); `card: false` hides the card.
+- **Internal models only:** a Chat step with data needs a provider marked **Internal** (Admin > AI models,
+  `FC_AI_PROVIDERS.IS_INTERNAL = 'Y'`). Otherwise the step fails at the start (`onError`) and the designer
+  checklist says so. Tick it only for models that run on your own servers.
+- **Answers** (`answerMode`): `sources` (default) answers only from data, tools, skills and known values, and
+  otherwise says it doesn't know; `general` may also use general knowledge and says so.
+- **Tools and skills:** as in the Agent (`tools`, `skills`). Write tools ask the user to confirm first.
+- **Exits** (`exits`): `use_exit` leaves the chat for another step. Exit `fields` are filled only from what the
+  user said, checked like typed answers (type, options, min/max), shown in the Summary with Edit.
+- **Memory** (`memory`): the last `turns` exchanges (default 8) are sent with each question; older ones are
+  folded into a short summary (`summarise`, default true). `limits.maxTurns` (default 30) ends the chat with
+  `limitText`; `limits.maxCallsPerTurn` (default 4) shows Continue.
+- **When it ends:** Done, an end word (`endWords`) or the turn limit go to `next`; `transcriptSlot` gets a
+  summary of the conversation. `doneText` is said first.
+- **Widget:** suggested questions show as buttons before the first question, the question box has a Done
+  link, and each answer has 👍/👎 (`{"command":"feedback", ...}`, kept in the session state and the debug log).
+  Text channels (Teams, the console client) number the suggestions and accept DONE.
+- **PII:** known values that are personal data are sent as `[PII_n]` placeholders unless `sendPii`.
+  `pii: true` masks the user's questions in logs.
+- **In the designer:** the **Chat** palette item. In Test, a chat script (Test tab > Mocks) replays the model;
+  `search_` and `get_` run on the test rows. The **Loan questions (chat)** sample shows it all.
+- **Upgrading:** on an existing install run `@upgrade_phase_i.sql` (adds `FC_AI_PROVIDERS.IS_INTERNAL`,
+  recompiles FC_ENGINE and FC_DESIGNER). Documents need `@upgrade_phase_j.sql` too (below).
+
+#### Documents (knowledge base, Oracle 23ai / 26ai)
+
+A Chat step can answer from document collections and cite them:
+
+```json
+"knowledge": { "collections": ["hr_policies"], "topK": 6, "minScore": 0.35, "search": "vector" }
+```
+
+- **Where documents live:** in the database (`FC_KB_DOCUMENTS`, `FC_KB_CHUNKS`). FC_KB reads each file with
+  `DBMS_VECTOR_CHAIN.UTL_TO_TEXT` (PDF, Word, PowerPoint, text, Markdown, HTML, RTF, ODT), splits it into
+  passages (`UTL_TO_CHUNKS`, words per passage and overlap per collection) and embeds them with an ONNX model
+  loaded into the database (`VECTOR_EMBEDDING`). Text never goes to an outside service for that.
+- **Setup:** run `@upgrade_phase_j.sql` (tables, package FC_KB, the `FC_KB_INGEST` job that reads new files every
+  minute). A DBA then loads an embedding model once with `db/28_kb_onnx_setup.sql` and calls
+  `fc_kb.set_model('FC_EMBED', 384)`. FC_ENGINE and FC_DESIGNER call FC_KB with dynamic SQL, so they still
+  compile on databases without it. `tests/kb_test.sql` checks the setup end to end.
+- **Collections:** the designer's **Knowledge** tab (Admin tab users) creates collections, uploads documents,
+  shows their status (Waiting, Reading, Ready, Failed), replaces a document with a new version (the old one stays
+  searchable until the new one is ready) and deletes. **Try a question** shows the passages a chat would get.
+  Everyone with the designer can see the collections and try questions; only admins change them.
+- **Who sees what:** a collection's `roles` are APEX ACL role static ids. A person gets passages only from
+  collections without roles or with one of their roles. Conversations without an APEX session (Teams, batch)
+  only see collections without roles.
+- **How answers cite:** before each question the best passages (`topK`, at least `minScore`, best first) are sent
+  as numbered sources `[S1]`, `[S2]`. The model cites them; the widget shows `[1]`, `[2]` and chips with the
+  document and section, which open the excerpt. `search_documents` lets the model look again with other words.
+  With nothing found it says the documents don't cover it. A chat with documents needs an **Internal** provider.
+- **Hybrid search** (`"search": "hybrid"`, and the collection's search mode Hybrid) adds Oracle Text keyword
+  matches, for codes and names. It needs Oracle Text; without it the search uses vectors only.
+- **Packages:** collection definitions travel in `.fcpkg.json` (admins only); documents do not. They are listed
+  under setup, to upload on the target.
+- **Outside APEX** (designer files, tests) a small sample collection (`designer/sample-knowledge.js`) is searched by
+  keywords with `FlowChatEngine.createMemoryKnowledge`. The **HR policy questions (chat)** sample uses it. In Node,
+  pass `knowledge: { search(req) }` to `createEngine` to plug in any search.
+
+#### Files the user attaches, totals and chat figures
+
+```json
+"knowledge": { "collections": ["hr_policies"],
+               "uploads": { "enabled": true, "maxFiles": 3, "maxSizeKb": 5120, "accept": ".pdf,.docx,.txt,.md,.html" } },
+"data": [{ "source": "loan_apps", "allow": ["search", "get", "summarise"] }]
+```
+
+- **Uploads:** with `uploads.enabled` the question box gets a paperclip. A file is checked (type, size, number of
+  files), stored in `FC_KB_DOCUMENTS` with the conversation's `SESSION_ID` and read at once in that request by
+  `FC_KB.UPLOAD_JSON` (same reading and embedding as collections, at most 400 passages). The chat then says
+  "I've read *contract.pdf*", or why it couldn't (a scanned PDF has no text: "needs OCR"). Its passages are
+  searched with that conversation's questions only, cited like collection passages (marked "attached" in
+  transcripts), and deleted with the conversation (foreign key, on restart too). Needs `@upgrade_phase_k.sql`
+  after `@upgrade_phase_j.sql` and an Internal provider. In the designer's Test only text files can be read.
+- **Totals:** tick **Totals** on a chat's data source and mark fields **group by** / **total** on the Data tab
+  (`GROUPABLE`, `AGGREGATABLE`; total only for NUMBER fields). The model then gets `summarise_<source>`:
+  count, sum, avg, min or max, optionally per group, with the same filters as search. `FC_DATA.SUMMARISE_ROWS`
+  builds the SQL from the registry only, binds every value, applies the row filter and returns at most 50 groups.
+  Masked fields are never grouped or totalled. Without a row filter every total needs a filter, like search.
+- **Activity:** per Chat step, the Activity tab shows conversations, questions, model calls, tokens, the share of
+  answers with citations and of "I don't know" answers, 👍 / 👎, uploads (and failed ones), ways out and the most
+  cited documents (from `state.chatStats`; no question text). Browse conversations shows citations under answers.
 
 ## Run a flow from PL/SQL (batch mode)
 

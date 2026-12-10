@@ -51,6 +51,7 @@
         { "$ref": "#/$defs/email" },
         { "$ref": "#/$defs/teams" },
         { "$ref": "#/$defs/agent" },
+        { "$ref": "#/$defs/chat" },
         { "$ref": "#/$defs/rest" }
       ]
     },
@@ -110,6 +111,62 @@
         "onError": { "$ref": "#/$defs/id" }
       },
       "required": ["provider", "goal"]
+    },
+
+    "chat": {
+      "description": "An open conversation with a model: the user asks questions until Done (or an end word); the model may search and read the listed data sources (read-only, through FC_DATA: row filters and masks apply), call tools, load skills and take an exit, whose fields are checked like answers. A provider marked internal is required when data is listed.",
+      "properties": {
+        "type": { "const": "chat" },
+        "provider": { "type": "string", "description": "FC_AI_PROVIDERS id (JS engine: options.aiProviders key)" },
+        "persona": { "type": "string" }, "instructions": { "type": "string" },
+        "intro": { "type": "string", "description": "Said when the chat starts (Markdown)" },
+        "suggestions": { "type": "array", "items": { "type": "string" }, "maxItems": 6, "description": "Shown as buttons before the first question" },
+        "answerMode": { "enum": ["sources", "general"], "default": "sources" },
+        "knowledge": { "type": "object", "description": "Document collections (FC_KB) searched before each question; answers cite them", "properties": {
+          "collections": { "type": "array", "items": { "type": "string" }, "description": "FC_KB_COLLECTIONS ids" },
+          "topK": { "type": "integer", "minimum": 1, "maximum": 20, "default": 6, "description": "Passages per question" },
+          "minScore": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.35 },
+          "search": { "enum": ["vector", "hybrid"], "default": "vector" },
+          "uploads": { "type": "object", "description": "Files the user attaches in the chat, read at once and kept for that conversation only", "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "maxFiles": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+            "maxSizeKb": { "type": "integer", "minimum": 1, "maximum": 20480, "default": 5120 },
+            "accept": { "type": "string", "default": ".pdf,.docx,.txt,.md,.html" } } } } },
+        "data": { "type": "array", "items": { "type": "object", "required": ["source"], "properties": {
+          "source": { "type": "string", "description": "FC_DATA_SOURCES id" },
+          "allow": { "type": "array", "items": { "enum": ["search", "get", "summarise"] }, "default": ["search", "get"], "description": "summarise adds summarise_<source>: counts and totals by the fields marked groupable / aggregatable" },
+          "maxRows": { "type": "integer", "minimum": 1, "maximum": 25, "default": 10 },
+          "card": { "type": "boolean", "default": true, "description": "get_ shows the record as a card" } } } },
+        "inputs": { "type": "array", "items": { "type": "string" } },
+        "sendPii": { "type": "boolean", "default": false },
+        "pii": { "type": "boolean", "default": false, "description": "Mask the user's questions in logs" },
+        "tools": { "type": "array", "items": { "type": "string" } },
+        "skills": { "type": "array", "items": { "type": "string" } },
+        "memory": { "type": "object", "properties": {
+          "turns": { "type": "integer", "minimum": 1, "maximum": 30, "default": 8 },
+          "summarise": { "type": "boolean", "default": true } } },
+        "transcriptSlot": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,99}$", "description": "Gets a summary of the chat when it ends" },
+        "endWords": { "type": "array", "items": { "type": "string" } },
+        "doneLabel": { "type": "string" }, "doneText": { "type": "string" }, "placeholder": { "type": "string" },
+        "label": { "type": "string" }, "reprompt": { "type": "string" }, "limitText": { "type": "string" },
+        "cardTitle": { "type": "string" }, "continueText": { "type": "string" }, "errorMessage": { "type": "string" },
+        "exits": { "type": "array", "items": { "type": "object", "required": ["name", "next"], "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,49}$" }, "description": { "type": "string" },
+          "next": { "$ref": "#/$defs/id" },
+          "fields": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": {
+            "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,99}$" }, "label": { "type": "string" },
+            "kind": { "enum": ["text", "number", "date", "email", "yesno", "choice"], "default": "text" },
+            "required": { "type": "boolean", "default": false },
+            "pii": { "enum": [true, false, "full", "last4"] },
+            "options": { "type": "array", "items": { "type": ["string", "object"] } },
+            "min": { "type": "number" }, "max": { "type": "number" } } } } } } },
+        "limits": { "type": "object", "properties": {
+          "maxTurns": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
+          "maxCallsPerTurn": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 } } },
+        "next": { "$ref": "#/$defs/id" },
+        "onError": { "$ref": "#/$defs/id" }
+      },
+      "required": ["provider"]
     },
 
     "email": {

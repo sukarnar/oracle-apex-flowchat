@@ -17,12 +17,12 @@
   var FORMAT = 'flowchat-package';
   var FORMAT_VERSION = 1;
   // Order of import: what others refer to comes first (tools refer to connectors, lists, sources and APIs).
-  var KINDS = ['connectors', 'endpoints', 'providers', 'lovs', 'sources', 'tools', 'skills', 'flows'];
-  var ADMIN_KINDS = ['connectors', 'endpoints', 'providers'];
+  var KINDS = ['connectors', 'endpoints', 'providers', 'lovs', 'sources', 'tools', 'skills', 'collections', 'flows'];
+  var ADMIN_KINDS = ['connectors', 'endpoints', 'providers', 'collections'];
   var LABELS = {
     connectors: ['Connector', 'Connectors'], endpoints: ['REST API', 'REST APIs'], providers: ['AI model', 'AI models'],
     lovs: ['Lookup list', 'Lookup lists'], sources: ['Data source', 'Data sources'], tools: ['Agent tool', 'Agent tools'],
-    skills: ['Agent skill', 'Agent skills'], flows: ['Flow', 'Flows']
+    skills: ['Agent skill', 'Agent skills'], collections: ['Document collection', 'Document collections'], flows: ['Flow', 'Flows']
   };
   // The keys a package keeps for each kind (anything else, such as sample rows, stays behind).
   var KEYS = {
@@ -32,7 +32,9 @@
     lovs: ['type', 'query', 'target', 'description', 'enabled'],
     sources: ['sourceType', 'objectName', 'keyColumn', 'versionColumn', 'rowFilter', 'searchTarget', 'getTarget', 'updateTarget', 'fields', 'enabled'],
     tools: ['type', 'target', 'description', 'parameters', 'request', 'write', 'confirmText', 'maxRows', 'titleTemplate', 'subtitleTemplate', 'card', 'enabled'],
-    skills: ['name', 'description', 'content', 'enabled']
+    skills: ['name', 'description', 'content', 'enabled'],
+    // documents are not in packages (they can be large and confidential): listed under "setup"
+    collections: ['title', 'description', 'roles', 'chunkWords', 'chunkOverlap', 'searchMode', 'enabled']
   };
   var TOOL_TARGET = { CONNECTOR: 'connectors', LOV: 'lovs', SEARCH: 'sources', REST: 'endpoints' };
 
@@ -60,7 +62,7 @@
     if (kind === 'sources' && Array.isArray(out.fields)) {
       out.fields = out.fields.map(function (f) {
         var g = {};
-        ['field', 'column', 'type', 'searchable', 'ops', 'updatable', 'mask'].forEach(function (k) { if (f[k] != null && f[k] !== '') g[k] = f[k]; });
+        ['field', 'column', 'type', 'searchable', 'ops', 'updatable', 'mask', 'groupable', 'aggregatable'].forEach(function (k) { if (f[k] != null && f[k] !== '') g[k] = f[k]; });
         return g;
       }).sort(function (a, b) { return a.field < b.field ? -1 : a.field > b.field ? 1 : 0; });
     }
@@ -71,7 +73,7 @@
   // ---------------------------------------------------------------------------------- what a flow uses
   // {lovs, connectors, sources, endpoints, providers, tools, skills}: ids used directly by the flow's steps.
   function usesOf(flow) {
-    var u = { lovs: [], connectors: [], sources: [], endpoints: [], providers: [], tools: [], skills: [] };
+    var u = { lovs: [], connectors: [], sources: [], endpoints: [], providers: [], tools: [], skills: [], collections: [] };
     var lov = function (spec) { if (spec && spec.kind === 'choice' && spec.optionsFrom) pushUnique(u.lovs, spec.optionsFrom); };
     (flow.nodes || []).forEach(function (n) {
       switch (n.type) {
@@ -84,6 +86,13 @@
         case 'findRecord': case 'bulkUpdate': pushUnique(u.sources, n.source); break;
         case 'rest': pushUnique(u.endpoints, n.endpoint); break;
         case 'understand': pushUnique(u.providers, n.provider); break;
+        case 'chat':
+          pushUnique(u.providers, n.provider);
+          (n.data || []).forEach(function (d) { if (d && d.source) pushUnique(u.sources, d.source); });
+          (n.tools || []).forEach(function (t) { pushUnique(u.tools, t); });
+          (n.skills || []).forEach(function (t) { pushUnique(u.skills, t); });
+          ((n.knowledge && n.knowledge.collections) || []).forEach(function (c) { pushUnique(u.collections, c); });
+          break;
         case 'agent':
           pushUnique(u.providers, n.provider);
           (n.tools || []).forEach(function (t) { pushUnique(u.tools, t); });
@@ -116,6 +125,11 @@
     if (kind === 'lovs' && def.type === 'PLSQL') add(what + ' is a PL/SQL list (function ' + def.target + '). Create it with SQL on the target: the designer cannot.');
     if (kind === 'sources' && def.sourceType === 'PLSQL') add(what + ' is a PL/SQL data source. Create it with SQL on the target: the designer cannot.');
     if (kind === 'sources' && def.sourceType !== 'PLSQL' && def.objectName) add(what + ' reads ' + def.objectName + ', which must exist on the target.');
+    if (kind === 'collections') {
+      add(what + ': documents are not in packages. Upload them on the target\'s Knowledge tab' +
+        (def.documents ? ' (' + def.documents + ' here' + (def.titles && def.titles.length ? ': ' + def.titles.join(', ') : '') + ')' : '') + '.');
+      if (def.roles) add(what + ' is limited to the APEX roles ' + def.roles + ': the target application needs them.');
+    }
     return out;
   }
 
@@ -125,7 +139,7 @@
   function build(input) {
     var meta = input.meta || {}, admin = !!input.admin;
     var have = {};
-    ['lovs', 'tools', 'skills', 'connectors', 'endpoints', 'providers'].forEach(function (k) { have[k] = byId(meta[k]); });
+    ['lovs', 'tools', 'skills', 'connectors', 'endpoints', 'providers', 'collections'].forEach(function (k) { have[k] = byId(meta[k]); });
     have.sources = byId(input.sources || {});
     var want = emptyKinds(), usedBy = {}, missing = [];
     var need = function (kind, id, by) {
@@ -164,7 +178,7 @@
         if (!def) { missing.push({ kind: kind, id: id, usedBy: usedBy[kind + ':' + id] || [] }); return; }
         var c = clean(kind, def);
         out.push(Object.assign({ id: id }, c));
-        setup = setup.concat(setupNotes(kind, id, c));
+        setup = setup.concat(setupNotes(kind, id, kind === 'collections' ? Object.assign({ documents: def.documents, titles: def.titles }, c) : c));
       });
       if (out.length) pkg[kind] = out;
     });
@@ -229,7 +243,7 @@
     var meta = current.meta || {}, admin = !!current.admin, present = current.present || {};
     var items = [];
     var have = {};
-    ['lovs', 'tools', 'skills', 'connectors', 'endpoints', 'providers'].forEach(function (k) { have[k] = byId(meta[k]); });
+    ['lovs', 'tools', 'skills', 'connectors', 'endpoints', 'providers', 'collections'].forEach(function (k) { have[k] = byId(meta[k]); });
     have.sources = byId(current.sources || {});
     KINDS.forEach(function (kind) {
       (pkg[kind] || []).forEach(function (x) {
@@ -251,6 +265,7 @@
           var here = (present[kind] || []).indexOf(id) >= 0;
           item.state = here ? 'present' : 'blocked';
           item.note = here ? 'Already here. Only an admin can compare or update it.' : 'Not here, and only an admin can add it.';
+          if (kind === 'collections' && !here) item.note += ' Its documents are uploaded separately.';
           items.push(item);
           return;
         }
@@ -270,7 +285,10 @@
           item.state = 'blocked'; item.note = 'PL/SQL lists are created with SQL, not imported.';
         } else if (kind === 'sources' && def.sourceType === 'PLSQL') {
           item.state = 'blocked'; item.note = 'PL/SQL data sources are created with SQL, not imported.';
-        } else item.state = 'new';
+        } else {
+          item.state = 'new';
+          if (kind === 'collections') item.note = 'Created empty: upload its documents on the Knowledge tab.';
+        }
         items.push(item);
       });
     });

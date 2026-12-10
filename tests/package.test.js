@@ -195,6 +195,25 @@ test('request: a changed REST API keeps its stored header values (names with nul
   assert.deepStrictEqual(r.items[0].def.headers, { 'X-Api-Key': null });
 });
 
+test('document collections: exported without documents, listed under setup; admin only', () => {
+  const chat = { flowId: 'hr', name: 'HR', start: 'c', nodes: [{ id: 'c', type: 'chat', provider: 'llm', knowledge: { collections: ['hr_policies'] }, next: 'e' }, { id: 'e', type: 'end' }] };
+  assert.deepStrictEqual(P.usesOf(chat).collections, ['hr_policies']);
+  const m = { providers: [{ id: 'llm', model: 'm', enabled: true }],
+    collections: [{ id: 'hr_policies', title: 'HR policies', roles: 'HR_ADMIN', chunkWords: 200, chunkOverlap: 20, searchMode: 'vector', enabled: true, documents: 3, ready: 3 }] };
+  const r = P.build({ flows: [chat], meta: m, sources: {}, admin: true });
+  assert.deepStrictEqual(r.pkg.collections, [{ id: 'hr_policies', title: 'HR policies', roles: 'HR_ADMIN', chunkWords: 200, chunkOverlap: 20, searchMode: 'vector', enabled: true }]);
+  assert.ok(r.pkg.setup.some((x) => x.kind === 'collections' && /documents are not in packages/.test(x.text) && /3 here/.test(x.text)));
+  assert.ok(r.pkg.setup.some((x) => x.kind === 'collections' && /HR_ADMIN/.test(x.text)));
+  const nonAdmin = P.build({ flows: [chat], meta: m, sources: {}, admin: false });
+  assert.deepStrictEqual(nonAdmin.pkg.requires.collections, ['hr_policies']);
+  const items = P.compare(r.pkg, { meta: { providers: m.providers }, sources: {}, flows: {}, admin: true });
+  const c = items.find((i) => i.kind === 'collections');
+  assert.strictEqual(c.state, 'new');
+  assert.ok(/upload its documents/.test(c.note));
+  const req = P.request(r.pkg, items, { 'collections:hr_policies': true, 'flows:hr': true });
+  assert.deepStrictEqual(req.items.map((i) => i.kind), ['collections', 'flows']);
+});
+
 test('fileName', () => {
   assert.strictEqual(P.fileName({ flows: [{ flowId: 'leave' }] }), 'leave.fcpkg.json');
   assert.strictEqual(P.fileName({ flows: [{ flowId: 'a' }, { flowId: 'b' }] }), '2-flows.fcpkg.json');

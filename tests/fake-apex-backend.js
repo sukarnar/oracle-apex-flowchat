@@ -51,7 +51,7 @@
         ],
         // 15_ai_tables.sql: example registries (FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS)
         ai: {
-          providers: [{ id: 'corp_gpt_oss', model: 'openai/gpt-oss-120b', toolMode: 'native', description: 'GPT OSS 120B (internal vLLM)' },
+          providers: [{ id: 'corp_gpt_oss', model: 'openai/gpt-oss-120b', toolMode: 'native', internal: true, description: 'GPT OSS 120B (internal vLLM)' },
                       { id: 'corp_gemma', model: 'gemma-4-31b', toolMode: 'json', description: 'Gemma 4 31B (JSON tool mode)' }],
           tools: [{ id: 'get_leave_balance', type: 'connector', target: 'leave_balance', description: 'Leave balance (days) of an employee by type', write: false },
                   { id: 'book_leave', type: 'connector', target: 'book_leave', description: 'Books leave for the signed-in user', write: true }],
@@ -128,6 +128,39 @@
   function metaList(db, kind) { return kind === 'lovs' ? db.lovs : kind === 'connectors' ? db.connectors : kind === 'endpoints' ? restList(db) : db.ai[kind]; }
   function restList(db) { return db.rest || (db.rest = [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); }
   function names(o) { var r = {}; Object.keys(o || {}).forEach(function (k) { r[k] = null; }); return r; }
+  // Knowledge base (FC_KB): the sample collection, searched by keywords. Uploads of .txt / .md are read; others fail.
+  function kbState(db) {
+    if (!db.kb) {
+      var S = window.FlowChatSampleKnowledge, seq = 0;
+      db.kb = { installed: true, model: 'FC_EMBED', dimensions: 384, collections: {}, documents: [] };
+      if (S) Object.keys(S.collections).forEach(function (id) {
+        var c = S.collections[id];
+        db.kb.collections[id] = { title: c.title, description: c.description || null, roles: null, chunkWords: 200, chunkOverlap: 20, searchMode: 'vector', enabled: true };
+        c.documents.forEach(function (d) {
+          db.kb.documents.push({ id: ++seq, collection: id, title: d.title, filename: d.id + '.md', mimeType: 'text/markdown', size: d.text.length, text: d.text,
+            version: 1, replaces: null, status: 'READY', error: null, chunks: (d.text.match(/^#/gm) || []).length || 1, uploadedBy: 'ADMIN',
+            uploadedAt: '2026-12-01T09:00:00Z', readyAt: '2026-12-01T09:01:00Z' });
+        });
+      });
+      db.kb.seq = seq;
+    }
+    return db.kb;
+  }
+  function kbListOut(db) {
+    var kb = kbState(db);
+    return { installed: true, model: kb.model, dimensions: kb.dimensions, modelReady: true, job: true, admin: FakeApex.admin === 'yes',
+      collections: Object.keys(kb.collections).sort().map(function (id) {
+        var c = kb.collections[id], docs = kb.documents.filter(function (d) { return d.collection === id; });
+        var n = function (st) { return docs.filter(function (d) { return st.indexOf(d.status) >= 0; }).length; };
+        return Object.assign({ id: id }, clone(c), { documents: docs.length, ready: n(['READY']), pending: n(['PENDING', 'PROCESSING']), failed: n(['FAILED']) });
+      }) };
+  }
+  function kbAdmin() { if (FakeApex.admin !== 'yes') fail('forbidden', 'Only Admin tab users can change the knowledge base.'); }
+  function kbRead(db, d) {
+    if (!/\.(txt|md)$/i.test(d.filename)) { d.status = 'FAILED'; d.error = 'The fake back end reads only .txt and .md files (the database reads PDF, Word and more).'; return; }
+    d.status = 'READY'; d.error = null; d.readyAt = new Date().toISOString(); d.chunks = Math.max(1, Math.ceil(d.text.split(/\s+/).length / 200));
+    if (d.replaces) { db.kb.documents = db.kb.documents.filter(function (x) { return x.id !== d.replaces; }); d.replaces = null; }
+  }
   function checkAdmin(kind) { if (['connectors', 'endpoints', 'providers'].indexOf(kind) >= 0 && FakeApex.admin !== 'yes') fail('forbidden', 'You are not allowed to change connections.'); }
   function metaInUse(db, kind, id) {
     var users = [];
@@ -186,6 +219,30 @@
       sessions.push({ id: 'S' + (100000 + i * 7919).toString(16).toUpperCase(), flowId: 'loan_application', v: 1, status: status,
                       user: users[Math.floor(rnd() * users.length)], c: iso(start), u: iso(t), node: cur,
                       events: ev.map(function (e) { return { dir: e.dir, node: e.node, at: iso(e.at), data: e.data }; }) });
+    }
+    // a few policy_chat conversations with chat figures (state.chatStats) and a cited answer
+    var docs = ['Leave policy', 'Travel and expenses', 'Remote work'];
+    for (var j = 0; j < 18; j++) {
+      var st = now - Math.floor(rnd() * 10 * 86400000) - 3600000, turns = 1 + Math.floor(rnd() * 4), cited = Math.floor(rnd() * (turns + 1));
+      var unk = turns - cited > 0 && rnd() < 0.5 ? 1 : 0, cs = { turns: turns, cited: cited, unknown: unk, uncited: turns - cited - unk,
+        up: rnd() < 0.5 ? 1 : 0, down: rnd() < 0.15 ? 1 : 0, exits: {}, uploads: rnd() < 0.25 ? 1 : 0, uploadsFailed: rnd() < 0.08 ? 1 : 0, docs: {} };
+      cs.exits[rnd() < 0.2 ? 'talk_to_hr' : '(done)'] = 1;
+      for (var c2 = 0; c2 < cited; c2++) { var dn = docs[Math.floor(rnd() * docs.length)]; cs.docs[dn] = (cs.docs[dn] || 0) + 1; }
+      var t2 = st + 60000 * (1 + turns), iso2 = function (x) { return new Date(x).toISOString().replace(/\.\d{3}Z$/, 'Z'); };
+      sessions.push({ id: 'C' + (200000 + j * 6007).toString(16).toUpperCase(), flowId: 'policy_chat', v: 1, status: 'completed',
+        user: users[Math.floor(rnd() * users.length)], c: iso2(st), u: iso2(t2), node: 'thanks',
+        usage: { chat: { calls: turns + cited, ms: 1800 * (turns + cited), tools: cited, in: 2200 * turns, out: 140 * turns } }, chat: { chat: cs },
+        events: [
+          { dir: 'IN', at: iso2(st), data: { page: 'Policies' } },
+          { dir: 'OUT', node: 'chat', at: iso2(st + 400), data: { messages: [{ text: 'Hi! Ask me about our HR policies.' }] } },
+          { dir: 'IN', node: 'chat', at: iso2(st + 20000), data: { value: 'How many days of leave can I carry over?' } },
+          { dir: 'OUT', node: 'chat', at: iso2(st + 23000), data: { messages: [{ text: 'You can carry over up to 5 unused days until 31 March [1].',
+            citations: [{ n: 1, title: 'Leave policy', heading: 'Carrying over leave', collection: 'sample_policies', excerpt: 'Up to 5 unused days can be carried over…' }],
+            feedback: { node: 'chat', turn: 1 } }] } },
+          { dir: 'IN', node: 'chat', at: iso2(st + 40000), data: { command: 'feedback', node: 'chat', turn: 1, rating: 'up' } },
+          { dir: 'IN', node: 'chat', at: iso2(t2 - 1000), data: { command: 'done' } },
+          { dir: 'OUT', node: 'thanks', at: iso2(t2), data: { messages: [{ text: 'Thanks for asking.' }], status: 'completed' } }
+        ] });
     }
     sessions.sort(function (a, b) { return a.c < b.c ? 1 : -1; });
     db.activity = { sessions: sessions };
@@ -285,6 +342,59 @@
       return Object.assign(adm, { lovs: db.lovs.map(on), skills: db.ai.skills.map(on),
                tools: db.ai.tools.map(function (t) { return Object.assign(on(t), { type: t.type.toUpperCase() }); }) });
     },
+    kbList: function (db) { return kbListOut(db); },
+    kbDocuments: function (db, p) {
+      kbAdmin();
+      return kbState(db).documents.filter(function (d) { return d.collection === p.collection; })
+        .map(function (d) { var o = clone(d); delete o.text; delete o.collection; return o; });
+    },
+    kbSaveCollection: function (db, p) {
+      kbAdmin();
+      var kb = kbState(db), id = String(p.id || '').toLowerCase(), d = p.def || {};
+      if (!/^[a-z][a-z0-9_]{0,99}$/.test(id)) fail('invalid', 'the id must start with a letter and use a-z, 0-9 and _.');
+      if (!String(d.title || '').trim()) fail('invalid', 'the title is required.');
+      if (p.isNew && kb.collections[id]) fail('exists', 'a collection "' + id + '" already exists.');
+      kb.collections[id] = { title: d.title, description: d.description || null, roles: d.roles || null, chunkWords: Number(d.chunkWords) || 200,
+        chunkOverlap: d.chunkOverlap == null ? 20 : Number(d.chunkOverlap), searchMode: d.searchMode === 'hybrid' ? 'hybrid' : 'vector', enabled: d.enabled !== false };
+      return kbListOut(db);
+    },
+    kbDeleteCollection: function (db, p) {
+      kbAdmin();
+      var kb = kbState(db);
+      delete kb.collections[p.id];
+      kb.documents = kb.documents.filter(function (d) { return d.collection !== p.id; });
+      return kbListOut(db);
+    },
+    kbUpload: function (db, p) {
+      kbAdmin();
+      var kb = kbState(db);
+      if (!kb.collections[p.collection]) fail('invalid', 'there is no collection "' + p.collection + '".');
+      var text = '';
+      try { text = decodeURIComponent(escape(atob(p.data || ''))); } catch (e) { text = ''; }
+      var old = p.replaces ? kb.documents.find(function (d) { return d.id === p.replaces; }) : null;
+      var d = { id: ++kb.seq, collection: p.collection, title: p.title || p.filename, filename: p.filename, mimeType: p.mimeType || null, size: text.length, text: text,
+        version: old ? old.version + 1 : 1, replaces: old ? old.id : null, status: 'PENDING', error: null, chunks: null, uploadedBy: 'DEMO', uploadedAt: new Date().toISOString() };
+      kb.documents.push(d);
+      // the FC_KB_INGEST job, a few seconds later
+      setTimeout(function () { if (d.status === 'PENDING' && kb.documents.indexOf(d) >= 0) { kbRead(db, d); store(db); } }, 3000);
+      return { id: d.id };
+    },
+    kbDeleteDocument: function (db, p) { kbAdmin(); var kb = kbState(db); kb.documents = kb.documents.filter(function (d) { return d.id !== p.id; }); return {}; },
+    kbProcess: function (db, p) {
+      kbAdmin();
+      kbState(db).documents.forEach(function (d) { if ((p.id ? d.id === p.id : true) && d.status !== 'READY') kbRead(db, d); });
+      return handlers.kbDocuments(db, { collection: p.collection });
+    },
+    kbTry: function (db, p) {
+      var kb = kbState(db), def = { collections: {} };
+      Object.keys(kb.collections).forEach(function (id) {
+        var c = kb.collections[id];
+        def.collections[id] = { title: c.title, enabled: c.enabled, roles: c.roles ? c.roles.split(',') : null,
+          documents: kb.documents.filter(function (d) { return d.collection === id && d.status === 'READY'; }).map(function (d) { return { id: String(d.id), title: d.title, text: d.text }; }) };
+      });
+      var hits = FlowChatEngine.createMemoryKnowledge(def).search({ query: p.query, collections: p.collections || [], topK: p.topK || 6, minScore: p.minScore || 0, user: 'DEMO' });
+      return { model: kb.model, hits: hits };
+    },
     adminInfo: function () { return { access: FakeApex.admin, credentials: FakeApex.admin === 'yes' ? ['DEMO_KEY', 'LLM_KEY'] : [] }; },
     testAdmin: function (db, p) {
       checkAdmin(p.kind);
@@ -326,7 +436,7 @@
     importPackage: function (db, p) {
       var snap = clone(db), done = [], warnings = [];
       var what = { flows: 'Flow', sources: 'Data source', lovs: 'Lookup list', tools: 'Agent tool', skills: 'Agent skill',
-                   connectors: 'Connector', endpoints: 'REST API', providers: 'AI model' };
+                   connectors: 'Connector', endpoints: 'REST API', providers: 'AI model', collections: 'Document collection' };
       FakeApex.lastImport = clone(p);
       try {
         (p.items || []).forEach(function (it) {
@@ -335,6 +445,8 @@
             if (it.kind === 'flows') {
               if (it.def.flowId !== it.id) fail('invalid', 'the flow id does not match.');
               o.version = saveVersion(db, { definition: it.def, force: true }, false).version;
+            } else if (it.kind === 'collections') {
+              handlers.kbSaveCollection(db, { id: it.id, def: it.def, isNew: false });
             } else if (it.kind === 'sources') {
               handlers.saveSource(db, { id: it.id, def: it.def }).warnings.forEach(function (w) { warnings.push('Data source "' + it.id + '": ' + w); });
             } else {
@@ -371,7 +483,7 @@
         });
       });
       return { now: new Date().toISOString(), from: new Date(from).toISOString(),
-        sessions: rows.map(function (s) { var o = { id: s.id, v: s.v, status: s.status, c: s.c, u: s.u, node: s.node }; if (s.usage) o.usage = clone(s.usage); return o; }),
+        sessions: rows.map(function (s) { var o = { id: s.id, v: s.v, status: s.status, c: s.c, u: s.u, node: s.node }; if (s.usage) o.usage = clone(s.usage); if (s.chat) o.chat = clone(s.chat); return o; }),
         nodes: Object.keys(per).map(function (k) {
           var n = per[k], sorted = n.secs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(sorted.length / 2);
           var o = { node: k, sessions: Object.keys(n.ids).length, answers: n.answers };

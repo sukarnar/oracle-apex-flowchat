@@ -9,6 +9,7 @@ prompt == Repository and runtime tables
 @@01_tables.sql
 prompt == Data source registry
 @@02_data_sources.sql
+@@02d_data_totals.sql
 prompt == Lookup list registry (FC_LOVS)
 @@02c_lovs.sql
 prompt == Agent registries (FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS)

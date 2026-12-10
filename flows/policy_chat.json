@@ -1,0 +1,26 @@
+{
+  "flowId": "policy_chat",
+  "version": 1,
+  "name": "HR policy questions (chat with documents)",
+  "start": "chat",
+  "piiSlots": [],
+  "bindings": {},
+  "nodes": [
+    { "id": "chat", "type": "chat", "provider": "corp_llm",
+      "persona": "You are the HR policy assistant of Example Corp.",
+      "instructions": "Answer only from the policy documents and cite them. Keep answers short. For a personal case (a specific request, an exception) suggest talking to HR.",
+      "intro": "Hi {{app_user}}! Ask me about leave, travel or expenses.",
+      "suggestions": ["How many days of leave can I carry over?", "Which class can I fly to New York?", "What is the meal allowance on a trip?"],
+      "knowledge": { "collections": ["sample_policies"], "topK": 4 },
+      "transcriptSlot": "chat_summary",
+      "exits": [
+        { "name": "talk_to_hr", "description": "the user wants to talk to HR, or asks for an exception", "next": "handoff" }
+      ],
+      "next": "thanks", "onError": "fallback",
+      "errorMessage": "Sorry, the policy assistant isn't available right now.",
+      "ui": { "x": 0, "y": 0 } },
+    { "id": "handoff", "type": "end", "text": "HR will contact you within two working days.", "ui": { "x": -160, "y": 180 } },
+    { "id": "thanks", "type": "end", "text": "Thanks for asking. The full policies are on the intranet.", "ui": { "x": 80, "y": 180 } },
+    { "id": "fallback", "type": "end", "text": "Please email hr@example.com.", "ui": { "x": 320, "y": 180 } }
+  ]
+}

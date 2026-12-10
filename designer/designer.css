@@ -305,3 +305,15 @@
 .fcd .hfilters > select, .fcd .hfilters > input { width: auto; flex: 1 1 150px; min-width: 0; }
 .fcd .transcript .tbub.err { background: var(--err-bg); color: var(--err); border-color: transparent; }
 .fcd .transcript .tbub.wait { background: none; border-style: dashed; color: var(--muted); font-size: 12px; }
+
+/* Knowledge tab */
+.fcd .card.sel { border-color: var(--accent, #2563eb); }
+.fcd .kbdocs { margin: -4px 0 10px 12px; }
+.fcd .kbdoc { padding: 6px 0; border-bottom: 1px solid var(--line, #e5e7eb); }
+.fcd .kbdoc:last-of-type { border-bottom: 0; }
+.fcd .kbhit { padding: 6px 0; border-top: 1px solid var(--line, #e5e7eb); }
+
+.tcites{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.tcite{font-size:11px;background:var(--chip);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:1px 7px;cursor:help}
+.ssub{font-size:12px;font-weight:600;margin:8px 0 4px;color:var(--muted)}
+.stable.kv th{text-align:left;font-weight:500;color:var(--muted);width:55%}

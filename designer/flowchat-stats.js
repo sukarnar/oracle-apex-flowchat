@@ -39,7 +39,7 @@
     var idle = input.idleMinutes || IDLE_MINUTES;
     var rows = input.sessions || [];
     var out = { total: rows.length, outcomes: { completed: 0, failed: 0, abandoned: 0, active: 0 } };
-    var durations = [], byVersion = {}, byDay = {}, drop = {}, agents = {};
+    var durations = [], byVersion = {}, byDay = {}, drop = {}, agents = {}, chats = {};
     rows.forEach(function (r) {
       var o = outcome(r, now, idle), c = ms(r.c), u = ms(r.u);
       out.outcomes[o]++;
@@ -62,6 +62,16 @@
         a.sessions++;
         ['calls', 'ms', 'tools', 'in', 'out'].forEach(function (f) { a[f] += Number(x[f]) || 0; });
       });
+      // Chat steps (state.chatStats): turns, answers with citations / "I don't know", ratings, exits, uploads
+      Object.keys(r.chat || {}).forEach(function (n) {
+        var x = r.chat[n] || {}, ch = chats[n] = chats[n] || { node: n, sessions: 0, turns: 0, cited: 0, uncited: 0, unknown: 0, up: 0, down: 0,
+                                                              uploads: 0, uploadsFailed: 0, exits: {}, docs: {} };
+        ch.sessions++;
+        ['turns', 'cited', 'uncited', 'unknown', 'up', 'down', 'uploads', 'uploadsFailed'].forEach(function (f) { ch[f] += Number(x[f]) || 0; });
+        ['exits', 'docs'].forEach(function (g) {
+          Object.keys(x[g] || {}).forEach(function (k) { ch[g][k] = (ch[g][k] || 0) + (Number(x[g][k]) || 0); });
+        });
+      });
     });
     var finished = out.outcomes.completed + out.outcomes.failed + out.outcomes.abandoned;
     // Of the conversations that are over: how many reached the end. Active ones aren't counted yet.
@@ -81,7 +91,19 @@
     }).sort(function (a, b) { return (b.medSecs || 0) - (a.medSecs || 0); });
     out.reached = {};
     (input.nodes || []).forEach(function (n) { out.reached[n.node] = n.sessions; });
-    out.agents = Object.keys(agents).map(function (k) {
+    out.chats = Object.keys(chats).map(function (k) {
+      var ch = chats[k], u = agents[k] || {}, answers = ch.cited + ch.uncited + ch.unknown;
+      ch.calls = u.calls || 0; ch.in = u.in || 0; ch.out = u.out || 0;
+      ch.answers = answers;
+      ch.turnsPerSession = ch.sessions ? ch.turns / ch.sessions : null;
+      ch.citedShare = answers ? ch.cited / answers : null;
+      ch.unknownShare = answers ? ch.unknown / answers : null;
+      ch.exits = Object.keys(ch.exits).map(function (e) { return { exit: e, count: ch.exits[e] }; }).sort(function (a, b) { return b.count - a.count; });
+      ch.docs = Object.keys(ch.docs).map(function (d) { return { title: d, count: ch.docs[d] }; })
+        .sort(function (a, b) { return b.count - a.count || (a.title < b.title ? -1 : 1); }).slice(0, 10);
+      return ch;
+    }).sort(function (a, b) { return b.sessions - a.sessions; });
+    out.agents = Object.keys(agents).filter(function (k) { return !chats[k]; }).map(function (k) {
       var a = agents[k];
       a.avgMs = a.calls ? Math.round(a.ms / a.calls) : null;
       a.callsPerSession = a.sessions ? a.calls / a.sessions : null;

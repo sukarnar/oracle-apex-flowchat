@@ -26,6 +26,8 @@
     (ROOT.dataset.sampleUrl ? ROOT.dataset.sampleUrl.replace(/[^/]*$/, '') : '../flows/');
   const SAMPLES = [
     { file: 'loan_application.json', label: 'Loan application', desc: 'Create: ask, branch, summary, submit' },
+    { file: 'loan_chat.json', label: 'Loan questions (chat)', desc: 'Chat: answers from a data source, suggestions, exits, summary field' },
+    { file: 'policy_chat.json', label: 'HR policy questions (chat)', desc: 'Chat with documents: answers from a collection, with numbered citations' },
     { file: 'leave_agent_demo.json', label: 'Leave assistant (agent)', desc: 'Agent: gather then submit, book with a write tool, answer questions' },
     { file: 'update_application.json', label: 'Update application', desc: 'Search & update: find, change, save' },
     { file: 'update_application_public.json', label: 'Update (public page)', desc: 'Verify a one-time code, then find and update' },
@@ -86,6 +88,7 @@
         <button type="button" data-tab="check" role="tab">Checklist <span class="badge" id="fcd-probBadge">0</span></button>
         <button type="button" data-tab="test" role="tab">Test</button>
         <button type="button" data-tab="data" role="tab" title="Data sources, lookup lists, agent tools and skills">Data</button>
+        <button type="button" data-tab="knowledge" role="tab" title="Document collections that Chat steps answer from">Knowledge</button>
         <button type="button" data-tab="json" role="tab">JSON</button>
         <button type="button" data-tab="activity" role="tab" title="How conversations of this flow went" hidden>Activity</button>
         <button type="button" data-tab="admin" role="tab" title="Connectors, REST APIs and AI models" hidden>Admin</button>
@@ -93,6 +96,7 @@
       <div class="tab-body" id="fcd-tab-props"></div>
       <div class="tab-body" id="fcd-tab-check" hidden></div>
       <div class="tab-body" id="fcd-tab-data" hidden></div>
+      <div class="tab-body" id="fcd-tab-knowledge" hidden></div>
       <div class="tab-body" id="fcd-tab-activity" hidden></div>
       <div class="tab-body" id="fcd-tab-admin" hidden></div>
       <div class="tab-body" id="fcd-tab-test" hidden>
@@ -140,6 +144,8 @@
                  make: (id) => ({ id, type: 'submit', connector: '' }) },
     agent:     { label: 'Agent',     color: '#0f766e', desc: 'An AI agent works toward a goal: asks questions, uses tools and skills, then fills fields or hands off.',
                  make: (id) => ({ id, type: 'agent', provider: '', goal: '', outputs: [] }) },
+    chat:      { label: 'Chat',      color: '#0891b2', desc: 'An open conversation with an AI model: it answers questions from data sources, tools and skills until the user taps Done or it hands off.',
+                 make: (id) => ({ id, type: 'chat', provider: '', intro: 'Hi {{app_user}}! What would you like to know?', suggestions: [], data: [] }) },
     understand: { label: 'Understand', color: '#c026d3', desc: 'Ask one open question ("3 days leave from Monday"); an AI model fills the Ask steps it answers, and only the rest are asked.',
                  make: (id) => ({ id, type: 'understand', provider: '', prompt: 'Tell me what you need in a sentence or two.' }) },
     email:     { label: 'Email',     color: '#ea580c', desc: 'Send an email built from the answers (APEX_MAIL, or a connector).',
@@ -351,6 +357,9 @@
       case 'agent': return [{ key: 'next', label: 'finished' }]
         .concat((n.exits || []).map((e, i) => ({ key: 'exit:' + i, label: e.name || 'exit ' + (i + 1) })))
         .concat([{ key: 'onError', label: 'error', optional: true }]);
+      case 'chat': return [{ key: 'next', label: 'done' }]
+        .concat((n.exits || []).map((e, i) => ({ key: 'exit:' + i, label: e.name || 'exit ' + (i + 1) })))
+        .concat([{ key: 'onError', label: 'error', optional: true }]);
       case 'verify': return [{ key: 'verified', label: 'verified' }, { key: 'failed', label: 'failed', optional: true }];
       case 'findRecord': return [{ key: 'found', label: 'found' }, { key: 'notFound', label: 'not found' },
         { key: 'tooMany', label: 'too many', optional: true }, { key: 'cancelled', label: 'none of these', optional: true }];
@@ -496,6 +505,7 @@
   function sourceUses() {
     const out = {};
     S.flow.nodes.forEach((n) => { if ((n.type === 'findRecord' || n.type === 'bulkUpdate') && n.source) out[n.source] = true; });
+    S.flow.nodes.forEach((n) => { if (n.type === 'chat') (n.data || []).forEach((d) => { if (d && d.source) out[d.source] = true; }); });
     return Object.keys(out);
   }
   function inputKindFor(type) { return type === 'NUMBER' ? 'number' : type === 'DATE' ? 'date' : 'text'; }
@@ -580,6 +590,13 @@
         (n.outputs || []).forEach((o) => { if (o.name === oldSlot) o.name = newSlot; });
         if (n.inputs) n.inputs = n.inputs.map((s) => (s === oldSlot ? newSlot : s));
         ['goal', 'instructions', 'intro', 'errorMessage'].forEach((k) => { if (typeof n[k] === 'string') n[k] = n[k].replace(re, '{{' + newSlot + '}}'); });
+      }
+      if (n.type === 'chat') {
+        (n.exits || []).forEach((e) => (e.fields || []).forEach((o) => { if (o.name === oldSlot) o.name = newSlot; }));
+        if (n.inputs) n.inputs = n.inputs.map((s) => (s === oldSlot ? newSlot : s));
+        if (n.transcriptSlot === oldSlot) n.transcriptSlot = newSlot;
+        ['persona', 'instructions', 'intro', 'errorMessage', 'doneText', 'limitText'].forEach((k) => { if (typeof n[k] === 'string') n[k] = n[k].replace(re, '{{' + newSlot + '}}'); });
+        if (n.suggestions) n.suggestions = n.suggestions.map((x) => String(x).replace(re, '{{' + newSlot + '}}'));
       }
       (n.branches || []).forEach((b) => fixCond(b.when));
       if (n.type === 'summary' && n.fields) n.fields = n.fields.map((s) => (s === oldSlot ? newSlot : s));
@@ -958,6 +975,78 @@
           }
           break;
         }
+        case 'chat': {
+          const prov = (aiCat().providers || []).find((p) => p.id === n.provider);
+          if (!n.provider) add('error', 'Chat has no model provider.', n.id);
+          else if (BACKEND && S.ai && !prov) add('error', 'Provider "' + n.provider + '" is not in FC_AI_PROVIDERS (or not enabled).', n.id);
+          else if (BACKEND && S.ai && prov && !prov.internal && ((n.data || []).length || kbIds(n).length || kbUp(n)))
+            add('error', 'Provider "' + n.provider + '" is not marked internal, so it may not read data sources, documents or attached files (Admin › AI models › Internal).', n.id);
+          if (n.knowledge) {
+            const cols = kbCat(), kn = n.knowledge, ku = kn.uploads || {};
+            if (!kbIds(n).length && !kbUp(n)) add('warning', 'Documents: no collection is ticked.', n.id);
+            if (BACKEND && S.kb && !S.kb.installed && (kbIds(n).length || kbUp(n)))
+              add('error', 'The knowledge base is not installed in this database (db/upgrade_phase_j.sql, Oracle 23ai or 26ai)' + (kbUp(n) ? ': attached files can\'t be read.' : '.'), n.id);
+            if (kbUp(n)) {
+              if (ku.maxFiles !== undefined && !(Number.isInteger(Number(ku.maxFiles)) && ku.maxFiles >= 1 && ku.maxFiles <= 10)) add('error', 'Files per conversation must be 1 to 10.', n.id);
+              if (ku.maxSizeKb !== undefined && !(Number.isInteger(Number(ku.maxSizeKb)) && ku.maxSizeKb >= 1 && ku.maxSizeKb <= 20480)) add('error', 'The size limit must be 1 to 20480 KB.', n.id);
+              if (ku.accept !== undefined && !String(ku.accept).split(',').every((x) => /^\.[a-z0-9]+$|^[a-z]+\/[a-z0-9.+*-]+$/i.test(x.trim())))
+                add('error', 'File types: a comma-separated list such as .pdf,.docx,.txt', n.id);
+            }
+            else if (!BACKEND || kbLive()) kbIds(n).forEach((id) => {
+              const c = cols.find((x) => x.id === id);
+              if (!c) add('error', 'Collection "' + id + '" does not exist' + (BACKEND ? ' in FC_KB_COLLECTIONS.' : ' (outside APEX only the sample collection does).'), n.id);
+              else if (c.enabled === false) add('warning', 'Collection "' + id + '" is disabled, so the chat finds nothing in it.', n.id);
+              else if (!c.ready) add('warning', 'Collection "' + id + '" has no documents ready yet.', n.id);
+            });
+            if (kn.topK !== undefined && !(Number.isInteger(Number(kn.topK)) && kn.topK >= 1 && kn.topK <= 20)) add('error', 'Passages per question must be 1 to 20.', n.id);
+            if (kn.minScore !== undefined && !(Number(kn.minScore) >= 0 && Number(kn.minScore) <= 1)) add('error', 'Minimum score must be between 0 and 1.', n.id);
+          }
+          placeholders(n.persona, n.id); placeholders(n.instructions, n.id); placeholders(n.intro, n.id);
+          const seenSrc = {};
+          (n.data || []).forEach((d, i) => {
+            if (!d.source) { add('error', 'Data source ' + (i + 1) + ' is not chosen.', n.id); return; }
+            if (seenSrc[d.source]) add('error', 'Data source "' + d.source + '" is listed twice.', n.id);
+            seenSrc[d.source] = true;
+            if (!sourceDef(d.source)) add('error', 'Data source "' + d.source + '" is not in the catalog.', n.id);
+            else if (!(sourceDef(d.source).fields || []).some((f) => f.searchable) && (d.allow || ['search']).indexOf('search') >= 0)
+              add('warning', 'Data source "' + d.source + '" has no searchable fields, so the chat can only read records by key.', n.id);
+            if (d.allow && !d.allow.length) add('error', 'Data source "' + d.source + '" allows nothing (tick Search, Get or Totals).', n.id);
+            if (sourceDef(d.source) && (d.allow || []).indexOf('summarise') >= 0) {
+              const sf = sourceDef(d.source).fields || [];
+              if (!sf.some((f) => (f.groupable || f.aggregatable) && !f.mask))
+                add('info', 'Totals on "' + d.source + '": no field is marked Group by or Total (Data tab), so the chat can only count rows.', n.id);
+              if (sf.some((f) => f.aggregatable && (f.type || 'VARCHAR2') !== 'NUMBER'))
+                add('warning', 'Data source "' + d.source + '": only NUMBER fields can be totalled; Total is ignored on the others.', n.id);
+              if (!String(sourceDef(d.source).rowFilter || '').trim())
+                add('info', 'Totals on "' + d.source + '" need a filter in every question, because the source has no row filter.', n.id);
+            }
+          });
+          if (!(n.data || []).length && !kbIds(n).length && !kbUp(n) && !(n.tools || []).length && !(n.skills || []).length && n.answerMode !== 'general')
+            add('warning', 'The chat has no data sources, documents, tools or skills, so in "sources only" mode it can only say it doesn\'t know.', n.id);
+          if (n.transcriptSlot && !/^[a-z][a-z0-9_]{0,99}$/.test(n.transcriptSlot)) add('error', 'Field name "' + n.transcriptSlot + '" must be lowercase letters, digits and _.', n.id);
+          const seenEx = {}, seenF = {};
+          (n.exits || []).forEach((e, i) => {
+            if (!e.name || !/^[a-z][a-z0-9_]{0,49}$/.test(e.name)) add('error', 'Exit ' + (i + 1) + ' needs a name of lowercase letters, digits and _.', n.id);
+            else if (seenEx[e.name]) add('error', 'Two exits are named "' + e.name + '".', n.id);
+            seenEx[e.name] = true;
+            if (!e.next) add('warning', 'Exit "' + (e.name || i + 1) + '" goes nowhere.', n.id);
+            if (!String(e.description || '').trim()) add('warning', 'Exit "' + (e.name || i + 1) + '" has no "When to use it", so the model can\'t tell when to take it.', n.id);
+            (e.fields || []).forEach((o, j) => {
+              if (!o.name) { add('error', 'Exit "' + e.name + '" field ' + (j + 1) + ' has no name.', n.id); return; }
+              if (o.name === BUILTIN_USER) add('error', '"' + BUILTIN_USER + '" is set by the server and can\'t be changed.', n.id);
+              else if (!/^[a-z][a-z0-9_]{0,99}$/.test(o.name)) add('error', 'Field name "' + o.name + '" must be lowercase letters, digits and _.', n.id);
+              if (seenF[e.name + '.' + o.name]) add('error', 'Exit "' + e.name + '" has two fields named "' + o.name + '".', n.id);
+              seenF[e.name + '.' + o.name] = true;
+              if (o.kind === 'choice' && !(o.options || []).length) add('error', 'Choice field "' + o.name + '" has no options.', n.id);
+            });
+          });
+          (n.inputs || []).forEach((k) => { if (slots.indexOf(k) < 0) add('warning', 'The chat sees "' + k + '", which the flow never sets.', n.id); });
+          if (BACKEND && S.ai) {
+            (n.tools || []).forEach((t) => { if (!S.ai.tools.some((x) => x.id === t)) add('error', 'Tool "' + t + '" is not in FC_AI_TOOLS (or not enabled).', n.id); });
+            (n.skills || []).forEach((t) => { if (!S.ai.skills.some((x) => x.id === t)) add('error', 'Skill "' + t + '" is not in FC_AI_SKILLS (or not enabled).', n.id); });
+          }
+          break;
+        }
         case 'email': {
           if (!String(n.to || '').trim()) add('error', 'Email has no recipient (To).', n.id);
           if (!String(n.subject || '').trim()) add('error', 'Email has no subject.', n.id);
@@ -1228,7 +1317,7 @@
   // ======================================================================== canvas
   let canvas, world, nodesEl, edgeLayer;
 
-  function nodeWidth(n) { return Math.max(NODE_W, ports(n).length * (n.type === 'menu' || n.type === 'agent' ? 120 : 96)); }
+  function nodeWidth(n) { return Math.max(NODE_W, ports(n).length * (n.type === 'menu' || n.type === 'agent' || n.type === 'chat' ? 120 : 96)); }
 
   function nodeSummary(n) {
     switch (n.type) {
@@ -1238,6 +1327,10 @@
       case 'lookup': case 'submit': return n.connector ? 'Calls ' + n.connector : '';
       case 'agent': return n.goal ? (n.provider ? '[' + n.provider + '] ' : '') + n.goal : 'No task yet';
       case 'understand': return (n.provider ? '[' + n.provider + '] ' : '') + 'Fills ' + undTargets(n).map((a) => a.slot).join(', ');
+      case 'chat': {
+        const ds = (n.data || []).map((d) => d.source).filter(Boolean);
+        return (n.provider ? '[' + n.provider + '] ' : '') + (ds.length ? 'Answers from ' + ds.join(', ') : n.persona || 'Open chat');
+      }
       case 'email': return n.to ? 'To ' + n.to + (n.subject ? ': ' + n.subject : '') : 'No recipient yet';
       case 'teams': return n.channel ? 'Post to ' + n.channel + (n.title ? ': ' + n.title : '') : 'No channel yet';
       case 'workflow': return n.workflow ? 'Start ' + n.workflow + (Object.keys(n.parameters || {}).length ? ' (' + Object.keys(n.parameters).join(', ') + ')' : '') +
@@ -1622,9 +1715,9 @@
     );
     const editors = { message: textEditor, end: textEditor, ask: askEditor, condition: condEditor, lookup: connEditor, submit: connEditor,
                       summary: summaryEditor, verify: verifyEditor, findRecord: findEditor, changeFields: changeEditor, saveChanges: saveEditor,
-                      repeat: repeatEditor, bulkUpdate: bulkEditor, set: setEditor, menu: menuEditor, email: emailEditor, teams: teamsEditor, rest: restEditor, agent: agentEditor, workflow: workflowEditor, understand: understandEditor };
+                      repeat: repeatEditor, bulkUpdate: bulkEditor, set: setEditor, menu: menuEditor, email: emailEditor, teams: teamsEditor, rest: restEditor, agent: agentEditor, workflow: workflowEditor, understand: understandEditor, chat: chatEditor };
     body.append(editors[n.type](n));
-    if (n.type !== 'condition' && n.type !== 'menu' && n.type !== 'agent' && n.type !== 'end') {
+    if (n.type !== 'condition' && n.type !== 'menu' && n.type !== 'agent' && n.type !== 'chat' && n.type !== 'end') {
       body.append(h('h4', { class: 'sub', text: 'Connections' }));
       const bulkTitles = { done: 'After updating, go to', cancelled: 'If the user cancels, go to' };
       ports(n).forEach((p) => body.append(F(n.type === 'summary' ? 'After confirm, go to'
@@ -2570,6 +2663,11 @@
   function agentSlots() {
     const out = [];
     S.flow.nodes.forEach((n) => { if (n.type === 'agent') (n.outputs || []).forEach((o) => { if (o && o.name && out.indexOf(o.name) < 0) out.push(o.name); }); });
+    S.flow.nodes.forEach((n) => {
+      if (n.type !== 'chat') return;
+      (n.exits || []).forEach((e) => (e.fields || []).forEach((o) => { if (o && o.name && out.indexOf(o.name) < 0) out.push(o.name); }));
+      if (n.transcriptSlot && out.indexOf(n.transcriptSlot) < 0) out.push(n.transcriptSlot);
+    });
     return out;
   }
   function idList(label, all, chosen, onToggle, hint, extra) {
@@ -2832,6 +2930,218 @@
     wrap.append(h('h4', { class: 'sub', text: 'Limits' }));
     wrap.append(h('div', { class: 'grid2' }, F('Model calls in total', limIn('maxSteps', '20')), F('Questions to the user', limIn('maxQuestions', '10'))));
     wrap.append(F('Model calls per turn', limIn('maxCallsPerTurn', '4'), 'Then the user sees a Continue button, so one request never runs too long.'));
+    return wrap;
+  }
+
+  // ---- chat
+  function chatEditor(n) {
+    const wrap = h('div');
+    const cat = aiCat();
+    const provOpts = [['', 'provider…']].concat(cat.providers.map((p) => [p.id, p.id + (p.model ? ' (' + p.model + ')' : '') + (p.internal ? ' · internal' : '')]));
+    if (n.provider && !cat.providers.some((p) => p.id === n.provider)) provOpts.push([n.provider, n.provider + (BACKEND ? ' (not in FC_AI_PROVIDERS)' : '')]);
+    wrap.append(F('Model provider', sel(provOpts, n.provider || '', (v) => mutate(() => setOrDelete(n, 'provider', v), { panel: true }), { mono: true }),
+      'Registered in FC_AI_PROVIDERS. A chat that reads data sources or documents needs a provider marked Internal (your own model), because records and passages go to it.'));
+    const per = bound(() => n.persona, (v) => setOrDelete(n, 'persona', v), { key: n.id + '.per', multiline: true, rows: 2,
+      placeholder: 'You are the loans assistant of Example Bank.' });
+    wrap.append(F('Persona (optional)', per), slotChips(per));
+    wrap.append(F('Instructions (optional)', bound(() => n.instructions, (v) => setOrDelete(n, 'instructions', v), { key: n.id + '.instr', multiline: true, rows: 3,
+      placeholder: 'Answer briefly. Never promise approval. Say which record you are talking about.' })));
+    wrap.append(F('Opening message (optional)', bound(() => n.intro, (v) => setOrDelete(n, 'intro', v), { key: n.id + '.intro', placeholder: 'Hi {{app_user}}! What would you like to know?' })));
+    wrap.append(F('Suggested questions (optional)', bound(() => (n.suggestions || []).join('\n'),
+      (v) => { const l = v.split('\n').map((x) => x.trim()).filter(Boolean); if (l.length) n.suggestions = l; else delete n.suggestions; },
+      { key: n.id + '.sug', multiline: true, rows: 3, placeholder: 'What is the status of my application?\nWhen is my next payment due?', onChange: true }),
+      'One per line, up to 6. Shown as buttons before the first question.'));
+    wrap.append(F('Answers', sel([['sources', 'Only from data, tools and skills (otherwise "I don\'t know")'], ['general', 'Data, tools and skills, plus general knowledge']],
+      n.answerMode || 'sources', (v) => mutate(() => setOrDelete(n, 'answerMode', v === 'sources' ? null : v)))));
+
+    // data sources
+    wrap.append(h('h4', { class: 'sub', text: 'Data it can read' }));
+    wrap.append(h('p', { class: 'hint', text: 'Read-only, through FC_DATA: the source\'s row filter and :APP_USER apply, masked fields stay masked, and the model never writes SQL. ' +
+      'Search uses the searchable fields; Get reads one record and shows it as a card; Totals count or add up rows by the fields marked Group by and Total on the Data tab (up to 50 groups).' }));
+    const data = n.data = n.data || [];
+    const ids = Object.keys(catalog());
+    data.forEach((d, i) => {
+      const card = h('div', { class: 'card' });
+      const opts = [['', '— choose a data source —']].concat(ids.map((x) => [x, x]));
+      if (d.source && ids.indexOf(d.source) < 0) opts.push([d.source, d.source + ' (not in catalog)']);
+      const allow = d.allow || ['search', 'get'];
+      const setAllow = (k, c) => mutate(() => {
+        const cur = (d.allow || ['search', 'get']).filter((x) => x !== k);
+        if (c) cur.push(k);
+        d.allow = ['search', 'get', 'summarise'].filter((x) => cur.indexOf(x) >= 0);
+        if (d.allow.join() === 'search,get') delete d.allow;
+      }, { panel: true });
+      card.append(h('div', { class: 'card-h' }, h('span', { class: 'grow', text: 'Source ' + (i + 1) }),
+        h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => mutate(() => data.splice(i, 1), { panel: true }) })));
+      card.append(F('Data source', sel(opts, d.source || '', (v) => mutate(() => setOrDelete(d, 'source', v), { panel: true }), { mono: true })));
+      const src = sourceDef(d.source);
+      const fl = (k) => ((src && src.fields) || []).filter((f) => f[k] && !f.mask).map((f) => f.field);
+      if (src) card.append(h('p', { class: 'hint', text: 'Searchable: ' + ((src.fields || []).filter((f) => f.searchable).map((f) => f.field).join(', ') || 'none') +
+        ((src.fields || []).some((f) => f.mask) ? ' · masked: ' + src.fields.filter((f) => f.mask).map((f) => f.field).join(', ') : '') +
+        (allow.indexOf('summarise') >= 0 ? ' · group by: ' + (fl('groupable').join(', ') || 'none') + ' · totals of: ' + (fl('aggregatable').join(', ') || 'none (counts only)') : '') }));
+      card.append(h('div', { class: 'grid2' },
+        h('div', null, checkbox('Search', allow.indexOf('search') >= 0, (c) => setAllow('search', c)),
+          checkbox('Get one record (shows a card)', allow.indexOf('get') >= 0, (c) => setAllow('get', c)),
+          checkbox('Totals (count, sum, average… per group)', allow.indexOf('summarise') >= 0, (c) => setAllow('summarise', c))),
+        F('Rows per search', bound(() => d.maxRows, (v) => setOrDelete(d, 'maxRows', v === '' ? '' : Number(v)), { key: n.id + '.ds' + i, type: 'number', placeholder: '10' }))));
+      wrap.append(card);
+    });
+    wrap.append(h('button', { class: 'lnk', text: '+ Add data source', onclick: () => mutate(() => { data.push({ source: '' }); }, { panel: true }) }));
+
+    // documents
+    wrap.append(h('h4', { class: 'sub', text: 'Documents it can read' }));
+    wrap.append(h('p', { class: 'hint', text: 'Before each question the chat finds the best passages in these collections and answers with numbered citations. ' +
+      'People only get passages from collections their APEX roles allow. Collections are managed on the Knowledge tab.' }));
+    const kcols = kbCat();
+    const setKn = (k, v) => { n.knowledge = n.knowledge || {}; setOrDelete(n.knowledge, k, v); if (!Object.keys(n.knowledge).length) delete n.knowledge; };
+    const kopts = kcols.map((c) => ({ id: c.id, description: (c.title || c.id) + (c.enabled === false ? ' (disabled)' : '') +
+        (c.documents !== undefined ? ' · ' + c.documents + ' document(s)' : '') }));
+    kbIds(n).forEach((id) => { if (!kcols.some((c) => c.id === id)) kopts.push({ id, description: '(not found)' }); });
+    wrap.append(idList('Collections', kopts, kbIds(n),
+      (id, c) => mutate(() => {
+        const cur = kbIds(n).filter((x) => x !== id);
+        if (c) cur.push(id);
+        if (cur.length) { n.knowledge = n.knowledge || {}; n.knowledge.collections = cur; }
+        else if (n.knowledge) { delete n.knowledge.collections; if (!Object.keys(n.knowledge).length) delete n.knowledge; }
+      }, { panel: true }),
+      BACKEND ? (S.kb && !S.kb.installed ? 'The knowledge base is not installed in this database (Oracle 23ai or 26ai: db/upgrade_phase_j.sql).' : 'No collections yet: add one on the Knowledge tab.')
+        : 'Outside APEX only the sample collection is available.'),
+      h('button', { class: 'lnk', text: 'Open the Knowledge tab', onclick: () => setTab('knowledge') }));
+    if (kbIds(n).length || kbUp(n)) {
+      const kn = n.knowledge || {};
+      wrap.append(h('div', { class: 'grid2' },
+        F('Passages per question', bound(() => kn.topK, (v) => setKn('topK', v === '' ? '' : Number(v)), { key: n.id + '.ktk', type: 'number', placeholder: '6' })),
+        F('Minimum score (0 to 1)', bound(() => kn.minScore, (v) => setKn('minScore', v === '' ? '' : Number(v)), { key: n.id + '.kms', type: 'number', placeholder: '0.35' }))));
+      wrap.append(F('Search', sel([['vector', 'By meaning (vector)'], ['hybrid', 'By meaning and keywords (hybrid)']], kn.search || 'vector',
+        (v) => mutate(() => setKn('search', v === 'vector' ? null : v))),
+        'Hybrid also matches exact words such as codes and names. It applies to collections whose search mode is Hybrid.'));
+    }
+
+    // files the user attaches
+    wrap.append(h('h4', { class: 'sub', text: 'Files the user attaches' }));
+    const ku = (n.knowledge && n.knowledge.uploads) || {};
+    const setUp = (k, v) => {
+      n.knowledge = n.knowledge || {};
+      const u = n.knowledge.uploads = n.knowledge.uploads || {};
+      setOrDelete(u, k, v);
+      if (!u.enabled) delete n.knowledge.uploads;
+      if (!Object.keys(n.knowledge).length) delete n.knowledge;
+    };
+    wrap.append(checkbox('Let people attach files to ask about (a paperclip next to the question box)', !!ku.enabled,
+      (c) => mutate(() => setUp('enabled', c ? true : null), { panel: true })));
+    if (ku.enabled) {
+      wrap.append(h('p', { class: 'hint', text: 'Each file is read at once (in the database, by FC_KB) and searched with that conversation\'s questions only. ' +
+        'It is deleted with the conversation. A scanned PDF has no text and is refused. In Test only text files can be read.' }));
+      wrap.append(h('div', { class: 'grid2' },
+        F('Files per conversation', bound(() => ku.maxFiles, (v) => setUp('maxFiles', v === '' ? '' : Number(v)), { key: n.id + '.umf', type: 'number', placeholder: '3' })),
+        F('Size limit (KB)', bound(() => ku.maxSizeKb, (v) => setUp('maxSizeKb', v === '' ? '' : Number(v)), { key: n.id + '.ums', type: 'number', placeholder: '5120' }))));
+      wrap.append(F('File types', bound(() => ku.accept, (v) => setUp('accept', v.trim()), { key: n.id + '.uac', placeholder: '.pdf,.docx,.txt,.md,.html' })));
+    }
+
+    // values, tools and skills
+    const known = knownSlots().filter((k) => k !== BUILTIN_USER && agentSlots().indexOf(k) < 0);
+    const inputs = n.inputs || [];
+    const inBox = h('div', { class: 'card' }, h('div', { class: 'card-h', text: 'Values the chat can see' }));
+    if (!known.length) inBox.append(h('p', { class: 'hint', text: 'No answers or context values yet. {{app_user}} and today\'s date are always shared.' }));
+    known.forEach((k) => inBox.append(checkbox(k, inputs.indexOf(k) >= 0, (c) => mutate(() => {
+      const cur = (n.inputs || []).filter((x) => x !== k);
+      if (c) cur.push(k);
+      if (cur.length) n.inputs = cur; else delete n.inputs;
+    }))));
+    inBox.append(checkbox('Send PII values to the model (otherwise it sees placeholders like [PII_1])', !!n.sendPii,
+      (c) => mutate(() => { if (c) n.sendPii = true; else delete n.sendPii; })));
+    inBox.append(checkbox('Questions may hold personal data (mask them in logs)', !!n.pii, (c) => mutate(() => { if (c) n.pii = true; else delete n.pii; })));
+    wrap.append(inBox);
+    const toggle = (key) => (id, c) => mutate(() => {
+      const cur = (n[key] || []).filter((x) => x !== id);
+      if (c) cur.push(id);
+      if (cur.length) n[key] = cur; else delete n[key];
+    }, { panel: true });
+    wrap.append(idList('Tools it may use', cat.tools.slice(), n.tools || [], toggle('tools'),
+      BACKEND ? 'No tools in FC_AI_TOOLS yet.' : 'Tools come from FC_AI_TOOLS when the designer runs inside APEX. Add ids here to test them with mocks.', metaLinks('tools')));
+    wrap.append(idList('Skills it may load', cat.skills.map((x) => ({ id: x.id, description: x.description || x.name })), n.skills || [], toggle('skills'),
+      BACKEND ? 'No skills in FC_AI_SKILLS yet.' : 'Skills come from FC_AI_SKILLS when the designer runs inside APEX.', metaLinks('skills')));
+
+    // conversation
+    wrap.append(h('h4', { class: 'sub', text: 'Conversation' }));
+    const mem = n.memory || {};
+    const setMem = (k, v) => { n.memory = n.memory || {}; setOrDelete(n.memory, k, v); if (!Object.keys(n.memory).length) delete n.memory; };
+    wrap.append(h('div', { class: 'grid2' },
+      F('Exchanges kept', bound(() => mem.turns, (v) => setMem('turns', v === '' ? '' : Number(v)), { key: n.id + '.mt', type: 'number', placeholder: '8' })),
+      h('div', null, checkbox('Summarise older exchanges', mem.summarise !== false, (c) => mutate(() => setMem('summarise', c ? null : false))))));
+    wrap.append(h('div', { class: 'grid2' },
+      F('Done button', bound(() => n.doneLabel, (v) => setOrDelete(n, 'doneLabel', v), { key: n.id + '.dl', placeholder: 'Done' })),
+      F('Input placeholder', bound(() => n.placeholder, (v) => setOrDelete(n, 'placeholder', v), { key: n.id + '.ph', placeholder: 'Ask a question' }))));
+    wrap.append(F('End words (optional)', bound(() => (n.endWords || []).join(', '),
+      (v) => { const l = v.split(',').map((x) => x.trim()).filter(Boolean); if (l.length) n.endWords = l; else delete n.endWords; },
+      { key: n.id + '.ew', placeholder: "done, bye, goodbye, that's all, no thanks", onChange: true }), 'Typing one of these ends the chat like Done.'));
+    const tsIn = h('input', { class: 'in mono', value: n.transcriptSlot || '', placeholder: 'chat_summary' });
+    tsIn.addEventListener('change', () => mutate(() => setOrDelete(n, 'transcriptSlot', tsIn.value.trim()), { panel: true }));
+    wrap.append(F('Save a summary in field (optional)', tsIn, 'When the chat ends, a short summary written by the model (or the last exchanges) is saved here, e.g. for a Submit.'));
+
+    // connections
+    wrap.append(h('h4', { class: 'sub', text: 'Connections' }));
+    wrap.append(F('When the user taps Done, go to', targetSelect(n, 'next')));
+    const exits = n.exits = n.exits || [];
+    exits.forEach((e, i) => {
+      const card = h('div', { class: 'card' });
+      card.append(h('div', { class: 'card-h' }, h('span', { class: 'grow', text: 'Exit ' + (i + 1) }),
+        h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => mutate(() => exits.splice(i, 1), { panel: true }) })));
+      const nm = h('input', { class: 'in mono', value: e.name || '', placeholder: 'apply_now' });
+      nm.addEventListener('change', () => mutate(() => { e.name = nm.value.trim(); }, { panel: true }));
+      card.append(h('div', { class: 'grid2' }, F('Name', nm),
+        F('When to use it', bound(() => e.description, (v) => setOrDelete(e, 'description', v), { key: n.id + '.x' + i, placeholder: 'the user wants to apply now' }))));
+      card.append(F('Go to', targetSelect(n, 'exit:' + i)));
+      const fs = e.fields || [];
+      fs.forEach((o, j) => {
+        const kp = n.id + '.x' + i + 'f' + j;
+        const fc = h('div', { class: 'card' });
+        fc.append(h('div', { class: 'card-h' }, h('span', { class: 'grow mono', text: o.name || 'field ' + (j + 1) }),
+          h('button', { class: 'x', text: '×', title: 'Remove', onclick: () => mutate(() => { fs.splice(j, 1); if (!fs.length) delete e.fields; }, { panel: true }) })));
+        const fin = h('input', { class: 'in mono', value: o.name || '', placeholder: 'amount' });
+        fin.addEventListener('change', () => mutate(() => { o.name = fin.value.trim(); }, { panel: true }));
+        fc.append(h('div', { class: 'grid2' }, F('Field', fin),
+          F('Label', bound(() => o.label, (v) => setOrDelete(o, 'label', v), { key: kp + '.l', placeholder: 'Amount' }))));
+        fc.append(h('div', { class: 'grid2' },
+          F('Type', sel(AGENT_KINDS.filter((k) => k[0] !== 'file'), o.kind || 'text', (v) => mutate(() => {
+            o.kind = v;
+            if (v !== 'choice') delete o.options;
+            if (v !== 'number') { delete o.min; delete o.max; }
+          }, { panel: true }))),
+          h('div', null,
+            checkbox('Required', o.required === true, (c) => mutate(() => { if (c) o.required = true; else delete o.required; })),
+            checkbox('Personal data (PII)', !!o.pii, (c) => mutate(() => { if (c) o.pii = true; else delete o.pii; })))));
+        if (o.kind === 'choice') {
+          fc.append(F('Options', bound(() => (o.options || []).map((x) => (typeof x === 'object' ? x.value : x)).join(', '),
+            (v) => { o.options = v.split(',').map((x) => x.trim()).filter(Boolean); }, { key: kp + '.o', placeholder: 'CAR, HOME', onChange: true }), 'Comma separated.'));
+        }
+        if (o.kind === 'number') {
+          fc.append(h('div', { class: 'grid2' },
+            F('Minimum', bound(() => o.min, (v) => setOrDelete(o, 'min', v === '' ? '' : Number(v)), { key: kp + '.min', type: 'number' })),
+            F('Maximum', bound(() => o.max, (v) => setOrDelete(o, 'max', v === '' ? '' : Number(v)), { key: kp + '.max', type: 'number' }))));
+        }
+        card.append(fc);
+      });
+      card.append(h('button', { class: 'lnk', text: '+ Add a field it can pass on', onclick: () => mutate(() => {
+        e.fields = e.fields || [];
+        e.fields.push({ name: uniqueSlot('field'), label: 'New field', kind: 'text' });
+      }, { panel: true }) }));
+      wrap.append(card);
+    });
+    wrap.append(h('button', { class: 'lnk', text: '+ Add exit (hand off to another step)', onclick: () => mutate(() => {
+      exits.push({ name: 'exit_' + (exits.length + 1) });
+    }, { panel: true }) }));
+    wrap.append(h('p', { class: 'hint', text: 'Exit fields are filled only from what the user said, and each is checked like an answer. A Summary later shows them with Edit.' }));
+    wrap.append(F('On error, go to', targetSelect(n, 'onError'), 'Used when the model fails. Without it the conversation ends as failed.'));
+    wrap.append(F('Error message', bound(() => n.errorMessage, (v) => setOrDelete(n, 'errorMessage', v), { key: n.id + '.err', placeholder: "Sorry, the assistant isn't available right now." })));
+
+    // limits
+    const lim = n.limits || {};
+    const limIn = (key, ph) => bound(() => lim[key], (v) => { n.limits = n.limits || {}; setOrDelete(n.limits, key, v === '' ? '' : Number(v)); if (!Object.keys(n.limits).length) delete n.limits; },
+      { key: n.id + '.lim' + key, type: 'number', placeholder: ph });
+    wrap.append(h('h4', { class: 'sub', text: 'Limits' }));
+    wrap.append(h('div', { class: 'grid2' }, F('Questions per chat', limIn('maxTurns', '30')), F('Model calls per question', limIn('maxCallsPerTurn', '4'))));
+    wrap.append(h('p', { class: 'hint', text: 'After the questions limit the chat ends politely and goes on as if Done was tapped. After the calls limit the user sees a Continue button.' }));
     return wrap;
   }
 
@@ -3244,7 +3554,7 @@
       h('p', { class: 'hint', text: 'Is each field asked on every path to ' + cv.goal + '? (' + cv.paths + ' path' + (cv.paths === 1 ? '' : 's') + ' analysed)' }));
     const tbl = h('table', { class: 'cov' }, h('tr', null, h('th', { text: 'Field' }), h('th', { text: 'Asked in' }), h('th', { text: 'Coverage' }), h('th', { text: 'Bound to' })));
     const counts = repeatNodes().map((n) => n.slot + '.count');
-    const setBy = setSlots(), ctxNames = contextNames(), menuBy = menuSlots();
+    const setBy = setSlots(), ctxNames = contextNames(), menuBy = menuSlots(), aiBy = agentSlots();
     knownSlots().filter((s) => counts.indexOf(s) < 0).forEach((s) => {
       const askers = S.flow.nodes.filter((n) => (n.type === 'ask' || n.type === 'repeat') && n.slot === s).map((n) => n.id);
       const b = S.flow.bindings[s] || {};
@@ -3253,6 +3563,7 @@
         : /^context\./.test(s) ? 'page context'
         : menuBy.indexOf(s) >= 0 ? 'menu choice'
         : setBy.indexOf(s) >= 0 ? 'Set values'
+        : aiBy.indexOf(s) >= 0 ? 'AI step'
         : ctxNames.indexOf(s) >= 0 ? 'page context'
         : (s.indexOf('.') > 0 ? 'from record' : 'set by connector');
       tbl.append(h('tr', null,
@@ -3284,9 +3595,11 @@
   // Agent test doubles: the Test tab never calls a real model. Each agent replays a script of steps,
   // {"tool": name, "args": {...}} or {"reply": "text"}; its tools return the JSON mocks below.
   const agentNodes = () => S.flow.nodes.filter((n) => n.type === 'agent');
+  const chatNodes = () => S.flow.nodes.filter((n) => n.type === 'chat');
+  const aiNodes = () => S.flow.nodes.filter((n) => n.type === 'agent' || n.type === 'chat');
   function agentToolIds() {
     const out = [];
-    agentNodes().forEach((n) => (n.tools || []).forEach((t) => { if (out.indexOf(t) < 0) out.push(t); }));
+    aiNodes().forEach((n) => (n.tools || []).forEach((t) => { if (out.indexOf(t) < 0) out.push(t); }));
     return out;
   }
   function defaultScript(n) {
@@ -3323,7 +3636,7 @@
                     pick: reg.id ? reg.type === 'search' : true, title: reg.titleTemplate, subtitle: reg.subtitleTemplate,
                     card: toolCard(id) };
     });
-    agentNodes().forEach((n) => (n.skills || []).forEach((id) => {
+    aiNodes().forEach((n) => (n.skills || []).forEach((id) => {
       const reg = (aiCat().skills || []).find((x) => x.id === id) || {};
       skills[id] = { name: reg.name || id, description: reg.description || id, content: '(In the database this is the FC_AI_SKILLS text.)' };
     }));
@@ -3337,8 +3650,62 @@
         return { content: undMockFor(node) };
       };
     });
+    chatNodes().forEach((n) => {
+      if (!n.provider) return;
+      const prev = providers[n.provider];
+      providers[n.provider] = (req) => {
+        const node = chatNodes().find((x) => x.id === req.nodeId);
+        if (!node) return prev(req);
+        if (req.purpose === 'chatSummary') return { content: '(Test) A summary of the chat: what the user asked and the answers.' };
+        let steps;
+        try { steps = JSON.parse(chatScriptFor(node)); } catch (e) { throw new Error('The test script for chat "' + req.nodeId + '" is not valid JSON.'); }
+        // a new chat: one user message and no answers or tool results yet
+        if (req.messages.filter((m) => m.role === 'user').length === 1 && !req.messages.some((m) => m.role === 'tool' || m.role === 'assistant')) cursor[req.nodeId] = 0;
+        const st = steps[cursor[req.nodeId] = (cursor[req.nodeId] || 0)];
+        cursor[req.nodeId]++;
+        if (!st) return { content: '(The test script has no more steps. Add some in Test › Mocks, or tap Done.)' };
+        if (st.tool) return { content: st.say || null, tool_calls: [{ id: 'c' + cursor[req.nodeId], type: 'function', function: { name: st.tool, arguments: JSON.stringify(st.args || {}) } }] };
+        return { content: fillSources(String(st.reply || ''), req.messages) };
+      };
+    });
+    // Providers as {call, internal}: in APEX the registry's Internal flag applies (as on the server); in file mode they count as internal.
+    Object.keys(providers).forEach((id) => {
+      const reg = (aiCat().providers || []).find((p) => p.id === id);
+      providers[id] = { call: providers[id], toolMode: 'native', internal: BACKEND && S.ai ? !!(reg && reg.internal) : true };
+    });
     return { providers, tools, skills };
   }
+  // {{S1}} in a test reply: the text of passage [S1] as it was sent to the model (the last sources sent).
+  function fillSources(text, messages) {
+    if (text.indexOf('{{S') < 0) return text;
+    // the sources message of this question (not the system prompt, whose example mentions [S2])
+    const all = (messages || []).filter((m) => m.role === 'system' && /^Sources for this question/.test(String(m.content || ''))).map((m) => String(m.content)).join('\n\n');
+    return text.replace(/\{\{S(\d+)\}\}/g, (x, num) => {
+      const m = new RegExp('(?:^|\\n)\\[S' + num + '\\][^\\n]*\\n([^]*?)(?=\\n\\n\\[S\\d+\\]|$)').exec(all);
+      if (!m) return '(no passage S' + num + ')';
+      const t = m[1].replace(/\s+/g, ' ').trim();
+      return t.length > 220 ? t.slice(0, 220).replace(/\s+\S*$/, '') + '…' : t;
+    });
+  }
+  function defaultChatScript(n) {
+    if (kbIds(n).length || kbUp(n)) {
+      return JSON.stringify([
+        { reply: 'From the documents (test script): {{S1}} [S1]' },
+        { reply: 'Another test answer: {{S1}} [S1] {{S2}} [S2]' },
+        { reply: 'The documents do not say (test script). Edit the script in Test › Mocks to try search_documents and exits.' }
+      ], null, 2);
+    }
+    const steps = [], d = (n.data || []).find((x) => x && x.source && (x.allow || ['search']).indexOf('search') >= 0);
+    const src = d && sourceDef(d.source), f = src && (src.fields || []).find((x) => x.searchable);
+    if (f) {
+      const sample = ((src.sampleRows || [])[0] || {})[f.field];
+      steps.push({ tool: 'search_' + String(d.source).toLowerCase().replace(/[^a-z0-9_]/g, '_'), args: { filters: [{ field: f.field, value: sample !== undefined ? String(sample) : 'example' }] } });
+      steps.push({ reply: 'Here is what I found (test script). Ask another question, or tap Done.' });
+    } else steps.push({ reply: 'This is a test answer from the script. In APEX the real model answers.' });
+    steps.push({ reply: 'Another test answer. Edit the script in Test › Mocks to try tools and exits.' });
+    return JSON.stringify(steps, null, 2);
+  }
+  const chatScriptFor = (n) => (S.mocks['chat:' + n.id] !== undefined ? S.mocks['chat:' + n.id] : defaultChatScript(n));
 
   // REST call test doubles: Test never calls the API; each REST node answers with its mock.
   const restNodes = () => S.flow.nodes.filter((n) => n.type === 'rest');
@@ -3387,8 +3754,8 @@
     const ids = Object.keys(uses);
     const srcs = sourceUses();
     const lvs = Object.keys(lovUses());
-    const agents = agentNodes(), tids = agentToolIds(), rests = restNodes(), wfs = workflowNodes(), unds = understandNodes();
-    if (!ids.length && !srcs.length && !lvs.length && !agents.length && !rests.length && !wfs.length && !unds.length) { box.append(h('p', { class: 'hint', text: 'This flow calls no connectors, data sources or lookup lists.' })); return; }
+    const agents = agentNodes(), tids = agentToolIds(), rests = restNodes(), wfs = workflowNodes(), unds = understandNodes(), chats = chatNodes();
+    if (!ids.length && !srcs.length && !lvs.length && !agents.length && !rests.length && !wfs.length && !unds.length && !chats.length) { box.append(h('p', { class: 'hint', text: 'This flow calls no connectors, data sources or lookup lists.' })); return; }
     const jsonArea = (get, key, rows, isArr) => {
       const ta = h('textarea', { class: 'in mono', rows, spellcheck: 'false' });
       ta.value = get();
@@ -3426,6 +3793,14 @@
         h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Reset to default', onclick: () => { delete S.mocks['und:' + n.id]; save(); renderMocks(); } }),
           h('button', { class: 'btn', text: 'Understands nothing', onclick: () => { S.mocks['und:' + n.id] = '{}'; save(); renderMocks(); } })),
         jsonArea(() => undMockFor(n), 'und:' + n.id, 6, false)));
+    });
+    chats.forEach((n) => {
+      box.append(h('div', { class: 'card mock' },
+        h('div', { class: 'card-h' }, h('span', { class: 'mono grow', text: n.id }), h('span', { class: 'chip', text: 'chat script' })),
+        h('p', { class: 'hint', text: 'Test replays these steps instead of calling ' + (n.provider || 'the model') + ', one per model call across the whole chat: ' +
+          '{"reply": "text"}, or {"tool": "search_<source>" | "get_<source>" | "use_exit" | "load_skill" | a tool id, "args": {...}}. Data tools run on the test rows. In APEX the real model answers.' }),
+        h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Reset to default', onclick: () => { delete S.mocks['chat:' + n.id]; save(); renderMocks(); } })),
+        jsonArea(() => chatScriptFor(n), 'chat:' + n.id, 8, true)));
     });
     agents.forEach((n) => {
       box.append(h('div', { class: 'card mock' },
@@ -3559,7 +3934,8 @@
       const src = sourceDef(id);
       if (!src) return;
       const fields = {};
-      (src.fields || []).forEach((f) => { fields[f.field] = { searchable: !!f.searchable, updatable: !!f.updatable, mask: f.mask || null }; });
+      (src.fields || []).forEach((f) => { fields[f.field] = { searchable: !!f.searchable, updatable: !!f.updatable, mask: f.mask || null, label: f.label || null,
+        groupable: !!f.groupable, aggregatable: !!f.aggregatable && (f.type || 'VARCHAR2') === 'NUMBER' }; });
       const rows = clone(src.sampleRows || []).map((r, i) => {
         const row = Object.assign({ _key: i + 1 }, r);
         if (src.versionColumn && row._version == null) row._version = 1;
@@ -3631,7 +4007,7 @@
     testDebug = [];
     testEngine = FlowChatEngine.createEngine({ flows: [flow], connectors, dataSources: buildTestSources(), lovs: buildTestLovs(), appUser,
       sendEmail: (m) => { showTestEmail(m); return { ok: true }; }, postToTeams: (m) => { showTestPost(m); return { ok: true }; }, rest: testRest, startWorkflow: testWorkflow,
-      aiProviders: ai.providers, aiTools: ai.tools, aiSkills: ai.skills,
+      aiProviders: ai.providers, aiTools: ai.tools, aiSkills: ai.skills, knowledge: testKnowledge(),
       onDebug: flow.debug ? (e) => { testDebug.push(e); } : null });
     const chat = $('simChat');
     chat.setAttribute('flow', flow.flowId || 'draft');
@@ -3676,6 +4052,250 @@
     note.textContent = S.testStale ? 'The draft changed since this test started. Restart to test the latest version.' : 'Testing the current draft.';
   }
 
+  // ======================================================================== knowledge tab
+  // In APEX: FC_KB collections and documents (kb* actions, Oracle 23ai / 26ai). Outside APEX: the built-in
+  // sample collection (designer/sample-knowledge.js), searched by keywords with createMemoryKnowledge.
+  const SAMPLE_KB = window.FlowChatSampleKnowledge || null;
+  let sampleKb = null, kbOpen = null, kbDocs = null, kbTryState = { q: '', col: '', hits: null, err: null };
+  const kbLive = () => !!(BACKEND && S.kb && S.kb.installed);
+  const kbIds = (n) => ((n.knowledge && n.knowledge.collections) || []).filter(Boolean);
+  const kbUp = (n) => !!(n.knowledge && n.knowledge.uploads && n.knowledge.uploads.enabled);
+  function sampleKnowledge() {
+    if (!sampleKb && SAMPLE_KB && window.FlowChatEngine && FlowChatEngine.createMemoryKnowledge) sampleKb = FlowChatEngine.createMemoryKnowledge(SAMPLE_KB);
+    return sampleKb;
+  }
+  function kbCat() {
+    if (BACKEND) return kbLive() ? (S.kb.collections || []) : [];
+    if (!SAMPLE_KB) return [];
+    return Object.keys(SAMPLE_KB.collections).map((id) => {
+      const c = SAMPLE_KB.collections[id], n = (c.documents || []).length;
+      return { id, title: c.title, description: c.description, enabled: c.enabled !== false, documents: n, ready: n, pending: 0, failed: 0, sample: true };
+    });
+  }
+  async function loadKb() {
+    if (!BACKEND) return;
+    try { S.kb = (await BACKEND.call('kbList')) || null; } catch (e) { S.kb = null; }
+    if (S.tab === 'knowledge') renderKnowledge();
+  }
+  async function kbCollections() {
+    try { const r = await BACKEND.call('kbList'); return (r && r.installed && r.collections) || []; } catch (e) { return []; }
+  }
+  // What Test's chats search: FC_KB in APEX (as the designer's user), else the sample collection.
+  // Files attached in Test are read in the browser: text files only (PDF and Word are read by the database).
+  let testUploads = null;
+  function testUploadKb() {
+    if (!testUploads && window.FlowChatEngine && FlowChatEngine.createMemoryKnowledge) {
+      testUploads = FlowChatEngine.createMemoryKnowledge({ collections: {},
+        unreadableMessage: 'In Test only text files (.txt, .md, .csv, .html) can be read. PDF and Word files are read by the database in the app' });
+    }
+    return testUploads;
+  }
+  function testKnowledge() {
+    const up = testUploadKb();
+    const cols = BACKEND ? (kbLive() ? async (req) => ((await BACKEND.call('kbTry', { query: req.query, collections: req.collections, topK: req.topK,
+      minScore: req.minScore, mode: req.mode })) || {}).hits || [] : null) : (sampleKnowledge() ? (req) => sampleKnowledge().search(req) : null);
+    if (!cols && !up) return null;
+    return {
+      collections: !BACKEND && SAMPLE_KB ? SAMPLE_KB.collections : undefined,
+      search: async (req) => {
+        let hits = cols && (req.collections || []).length ? (await cols(req)) || [] : [];
+        if (up && req.uploads) hits = hits.concat(up.search(Object.assign({}, req, { collections: [] })));
+        return hits.sort((a, b) => b.score - a.score).slice(0, req.topK || 6);
+      },
+      ingest: up ? (req) => up.ingest(req) : undefined,
+      remove: up ? (req) => up.remove(req) : undefined
+    };
+  }
+  async function kbSearch(query, cols) {
+    if (BACKEND) return ((await BACKEND.call('kbTry', { query, collections: cols, topK: 6, minScore: 0, mode: 'hybrid' })) || {}).hits || [];
+    return sampleKnowledge().search({ query, collections: cols, topK: 6, minScore: 0.01, user: 'TEST_USER' });
+  }
+  const kbAdmin = () => !BACKEND ? false : isAdmin();
+  function fmtSize(b) { return b == null ? '' : b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB'; }
+  const KB_STATUS = { READY: ['Ready', 'never'], PENDING: ['Waiting', 'sometimes'], PROCESSING: ['Reading', 'sometimes'], FAILED: ['Failed', 'always'] };
+
+  function renderKnowledge() {
+    if (S.tab !== 'knowledge') return;
+    const body = $('tab-knowledge');
+    body.textContent = '';
+    body.append(h('div', { class: 'ptitle', text: 'Knowledge' }),
+      h('p', { class: 'pdesc', text: 'Document collections that Chat steps answer from, with numbered citations. In the database the files are read, split into passages and ' +
+        'embedded by FC_KB: their text never leaves the database for that.' }));
+    if (BACKEND && !S.kb) {
+      body.append(h('div', { class: 'prob warning', text: 'Could not read the knowledge base. Update FC_DESIGNER (db/upgrade_phase_j.sql) and reload.' }),
+        h('button', { class: 'btn', text: 'Try again', onclick: loadKb }));
+      return;
+    }
+    if (BACKEND && !S.kb.installed) {
+      body.append(h('div', { class: 'prob warning', text: 'The knowledge base is not installed in this database. It needs Oracle 23ai or 26ai: run db/upgrade_phase_j.sql, ' +
+        'then load an embedding model with db/28_kb_onnx_setup.sql.' }));
+      return;
+    }
+    if (!BACKEND) {
+      if (!SAMPLE_KB) { body.append(h('p', { class: 'hint', text: 'sample-knowledge.js is not on this page.' })); return; }
+      body.append(h('p', { class: 'hint', text: 'Outside APEX this tab shows the built-in sample collection, searched by keywords. In APEX it manages the FC_KB collections and their documents.' }));
+    } else {
+      if (!S.kb.model) body.append(h('div', { class: 'prob warning', text: 'No embedding model is set yet, so no document can be read. A DBA loads one with db/28_kb_onnx_setup.sql.' }));
+      else body.append(h('p', { class: 'hint', text: 'Embedding model: ' + S.kb.model + (S.kb.dimensions ? ' (' + S.kb.dimensions + ' dimensions)' : '') +
+        (S.kb.modelReady === false ? '. The model is missing from the schema: load it again.' : '.') }));
+      if (!S.kb.job) body.append(h('div', { class: 'prob warning', text: 'The FC_KB_INGEST job is not running, so uploads wait until someone clicks "Read now". Run 27_fc_kb.sql again to create it.' }));
+    }
+
+    const cols = kbCat();
+    const list = h('div');
+    if (!cols.length) list.append(h('p', { class: 'hint', text: kbAdmin() ? 'No collections yet.' : 'No collections yet. An Admin tab user creates them.' }));
+    cols.forEach((c) => {
+      const counts = [c.documents + ' document' + (c.documents === 1 ? '' : 's')];
+      if (c.pending) counts.push(c.pending + ' waiting');
+      if (c.failed) counts.push(c.failed + ' failed');
+      const card = h('div', { class: 'card' + (kbOpen === c.id ? ' sel' : '') },
+        h('div', { class: 'card-h' }, h('b', { class: 'grow', text: c.title || c.id }),
+          c.enabled === false ? h('span', { class: 'pill always', text: 'Disabled' }) : null,
+          c.searchMode === 'hybrid' ? h('span', { class: 'pill never', text: 'Hybrid' }) : null),
+        h('div', { class: 'hint mono', text: c.id + ' · ' + counts.join(' · ') + (c.roles ? ' · roles: ' + c.roles : '') }),
+        c.description ? h('p', { class: 'hint', text: c.description }) : null,
+        h('div', { class: 'rowx' },
+          h('button', { class: 'btn', text: kbOpen === c.id ? 'Hide documents' : 'Documents', onclick: () => { kbOpen = kbOpen === c.id ? null : c.id; kbDocs = null; renderKnowledge(); } }),
+          kbAdmin() ? h('button', { class: 'btn', text: 'Edit', onclick: () => kbCollectionForm(c) }) : null,
+          kbAdmin() ? h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
+            if (!window.confirm('Delete the collection "' + c.id + '" and all its ' + c.documents + ' document(s)? This cannot be undone. Chat steps that use it will find nothing.')) return;
+            try { S.kb = await BACKEND.call('kbDeleteCollection', { id: c.id }); kbOpen = null; renderKnowledge(); renderCheck(); } catch (e) { toast(metaError(e), 8000); }
+          } }) : null));
+      list.append(card);
+      if (kbOpen === c.id) list.append(kbDocuments(c));
+    });
+    body.append(list);
+    if (kbAdmin()) body.append(h('button', { class: 'lnk', text: '+ New collection', onclick: () => kbCollectionForm(null) }));
+    body.append(kbTryPanel(cols));
+  }
+
+  function kbDocuments(c) {
+    const box = h('div', { class: 'card kbdocs' });
+    if (c.sample) {
+      const docs = SAMPLE_KB.collections[c.id].documents || [];
+      docs.forEach((d) => box.append(h('div', { class: 'kbdoc' }, h('b', { text: d.title }),
+        h('span', { class: 'hint', text: ' · ' + (String(d.text).match(/^#+\s.*$/gm) || []).map((x) => x.replace(/^#+\s*/, '')).join(', ') }))));
+      box.append(h('p', { class: 'hint', text: 'Sample documents are part of the designer (sample-knowledge.js) and cannot be changed here.' }));
+      return box;
+    }
+    if (!kbDocs || kbDocs.collection !== c.id) {
+      box.append(h('p', { class: 'hint', text: 'Loading documents…' }));
+      kbDocs = { collection: c.id, rows: null };
+      BACKEND.call('kbDocuments', { collection: c.id }).then((rows) => { kbDocs = { collection: c.id, rows: rows || [] }; renderKnowledge(); },
+        (e) => { kbDocs = { collection: c.id, rows: [], error: metaError(e) }; renderKnowledge(); });
+      return box;
+    }
+    if (!kbDocs.rows) { box.append(h('p', { class: 'hint', text: 'Loading documents…' })); return box; }
+    if (kbDocs.error) box.append(h('div', { class: 'prob error', text: kbDocs.error }));
+    const reload = async () => { kbDocs = null; await loadKb(); renderCheck(); };
+    if (!kbDocs.rows.length && !kbDocs.error) box.append(h('p', { class: 'hint', text: 'No documents yet.' }));
+    kbDocs.rows.forEach((d) => {
+      const st = KB_STATUS[d.status] || [d.status, 'never'];
+      box.append(h('div', { class: 'kbdoc' },
+        h('div', { class: 'rowx' }, h('b', { class: 'grow', text: d.title + (d.version > 1 ? ' (v' + d.version + ')' : '') }), h('span', { class: 'pill ' + st[1], text: st[0] })),
+        h('div', { class: 'hint mono', text: d.filename + ' · ' + fmtSize(d.size) + (d.chunks != null ? ' · ' + d.chunks + ' passages' : '') +
+          ' · ' + (d.uploadedBy || '') + ' ' + fmtWhen(d.uploadedAt) + (d.replaces ? ' · replaces #' + d.replaces + ' once ready' : '') }),
+        d.error ? h('div', { class: 'prob ' + (d.status === 'FAILED' ? 'error' : 'warning'), text: d.error }) : null,
+        kbAdmin() ? h('div', { class: 'rowx' },
+          kbFileButton('Replace…', (f) => kbUpload(c.id, f, d.title, d.id).then(reload)),
+          d.status !== 'READY' ? h('button', { class: 'btn', text: 'Read now', onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            try { await BACKEND.call('kbProcess', { collection: c.id, id: d.id }); } catch (x) { toast(metaError(x), 8000); }
+            reload();
+          } }) : null,
+          h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
+            if (!window.confirm('Delete "' + d.title + '" and its passages? This cannot be undone.')) return;
+            try { await BACKEND.call('kbDeleteDocument', { id: d.id }); } catch (x) { toast(metaError(x), 8000); }
+            reload();
+          } })) : null));
+    });
+    const row = h('div', { class: 'rowx' });
+    if (kbAdmin()) row.append(kbFileButton('Upload a document…', (f) => kbUpload(c.id, f).then(reload)));
+    row.append(h('button', { class: 'btn', text: 'Refresh', onclick: reload }));
+    box.append(row, h('p', { class: 'hint', text: 'PDF, Word, PowerPoint, text, Markdown, HTML, RTF or ODT, up to 20 MB. The FC_KB_INGEST job reads new files within a minute; ' +
+      'scanned PDFs need OCR first. A replaced document stays searchable until its new version is ready.' }));
+    return box;
+  }
+  function kbFileButton(label, onFile) {
+    const inp = h('input', { type: 'file', hidden: true, accept: '.pdf,.docx,.doc,.pptx,.txt,.md,.html,.htm,.rtf,.odt',
+      onchange: () => { const f = inp.files[0]; inp.value = ''; if (f) onFile(f); } });
+    return h('span', null, inp, h('button', { class: 'btn', text: label, onclick: () => inp.click() }));
+  }
+  async function kbUpload(collection, file, title, replaces) {
+    if (file.size > 20 * 1024 * 1024) { toast('"' + file.name + '" is larger than 20 MB.', 7000); return; }
+    toast('Uploading ' + file.name + '…', 60000);
+    const data = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(file);
+    });
+    try {
+      await BACKEND.call('kbUpload', { collection, filename: file.name, mimeType: file.type || null, data,
+        title: title || file.name.replace(/\.[^.]*$/, '').replace(/[_-]+/g, ' '), replaces: replaces || null });
+      toast('Uploaded ' + file.name + '. It is searchable once its status is Ready.', 5000);
+    } catch (e) { toast(metaError(e), 9000); }
+  }
+  function kbCollectionForm(c) {
+    const isNew = !c, m = modal(isNew ? 'New collection' : 'Collection ' + c.id, { width: 'min(560px, 94vw)', keep: true });
+    const v = Object.assign({ id: '', title: '', description: '', roles: '', chunkWords: 200, chunkOverlap: 20, searchMode: 'vector', enabled: true }, clone(c || {}));
+    const inp = (k, o) => { o = o || {}; const el = h(o.multiline ? 'textarea' : 'input', { class: 'in' + (o.mono ? ' mono' : ''), type: o.multiline ? null : (o.type || 'text'),
+      rows: o.multiline ? 2 : null, placeholder: o.ph || null }); el.value = v[k] == null ? '' : v[k];
+      el.addEventListener('input', () => { v[k] = o.type === 'number' ? Number(el.value) : el.value; }); return el; };
+    if (isNew) m.body.append(F('Id', inp('id', { mono: true, ph: 'hr_policies' }), 'Lowercase letters, digits and _. Chat steps refer to it.'));
+    m.body.append(F('Title', inp('title', { ph: 'HR policies' })), F('Description (optional)', inp('description', { multiline: true })),
+      F('Who may read it (optional)', inp('roles', { mono: true, ph: 'HR_ADMIN, MANAGER' }),
+        'APEX ACL role static ids, comma-separated. Empty: everyone who can run the flow. Teams and batch conversations (no APEX session) only see collections without roles.'),
+      h('div', { class: 'grid2' }, F('Words per passage', inp('chunkWords', { type: 'number' })), F('Overlap (words)', inp('chunkOverlap', { type: 'number' }))),
+      F('Search mode', sel([['vector', 'By meaning (vector)'], ['hybrid', 'By meaning and keywords (needs Oracle Text)']], v.searchMode, (x) => { v.searchMode = x; })),
+      checkbox(' Enabled', v.enabled !== false, (x) => { v.enabled = x; }),
+      h('p', { class: 'hint', text: 'Changing the passage size applies to documents read from now on: upload them again (Replace) to re-read older ones.' }));
+    const err = h('div');
+    m.body.append(err);
+    m.foot.append(h('button', { class: 'btn', text: 'Cancel', onclick: m.close }), h('button', { class: 'btn primary', text: 'Save', onclick: async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        S.kb = await BACKEND.call('kbSaveCollection', { id: isNew ? String(v.id || '').trim().toLowerCase() : c.id, isNew,
+          def: { title: v.title, description: v.description || null, roles: v.roles || null, chunkWords: v.chunkWords, chunkOverlap: v.chunkOverlap,
+                 searchMode: v.searchMode, enabled: v.enabled !== false } });
+        m.close();
+        renderKnowledge();
+        renderCheck();
+      } catch (x) { err.replaceChildren(h('div', { class: 'prob error', text: metaError(x) })); btn.disabled = false; }
+    } }));
+  }
+  function kbTryPanel(cols) {
+    const box = h('div', { class: 'card' }, h('div', { class: 'card-h', text: 'Try a question' }),
+      h('p', { class: 'hint', text: BACKEND ? 'Shows the passages a Chat step would get, as you (your roles apply), best first. Nothing goes to a model.'
+        : 'Shows the passages a Chat step would get from the sample, best first (keyword scores). Nothing goes to a model.' }));
+    const q = h('input', { class: 'in', placeholder: 'How many days of leave can I carry over?', value: kbTryState.q, 'aria-label': 'Question' });
+    const col = sel([['', 'All collections']].concat(cols.map((c) => [c.id, c.title || c.id])), kbTryState.col, (x) => { kbTryState.col = x; });
+    const out = h('div', { 'aria-live': 'polite' });
+    const show = () => {
+      if (kbTryState.err) { out.replaceChildren(h('div', { class: 'prob error', text: kbTryState.err })); return; }
+      if (!kbTryState.hits) { out.replaceChildren(); return; }
+      if (!kbTryState.hits.length) { out.replaceChildren(h('p', { class: 'hint', text: 'No passages found.' })); return; }
+      out.replaceChildren(...kbTryState.hits.map((x, i) => h('div', { class: 'kbhit' },
+        h('div', { class: 'rowx' }, h('b', { class: 'grow', text: '[S' + (i + 1) + '] ' + (x.title || '') + (x.heading ? ' › ' + x.heading : '') }),
+          h('span', { class: 'hint mono', text: Number(x.score).toFixed(2) })),
+        h('div', { class: 'hint', text: String(x.text || '').length > 360 ? String(x.text).slice(0, 360) + '…' : String(x.text || '') }))));
+    };
+    const go = async () => {
+      kbTryState.q = q.value.trim();
+      if (!kbTryState.q) return;
+      const ids = kbTryState.col ? [kbTryState.col] : cols.map((c) => c.id);
+      out.replaceChildren(h('p', { class: 'hint', text: 'Searching…' }));
+      try { kbTryState.hits = await kbSearch(kbTryState.q, ids); kbTryState.err = null; }
+      catch (e) { kbTryState.hits = null; kbTryState.err = BACKEND ? metaError(e) : e.message; }
+      show();
+    };
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    box.append(h('div', { class: 'rowx' }, q, col, h('button', { class: 'btn primary', text: 'Search', disabled: !cols.length, onclick: go })), out);
+    show();
+    return box;
+  }
+
   // ======================================================================== json tab
   function renderJson() { $('jsonText').value = JSON.stringify(S.flow, null, 2); }
 
@@ -3683,7 +4303,8 @@
   function setTab(tab) {
     S.tab = tab;
     ROOT.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    ['props', 'check', 'test', 'data', 'json', 'activity', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    ['props', 'check', 'test', 'data', 'knowledge', 'json', 'activity', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    if (tab === 'knowledge') renderKnowledge();
     if (tab === 'check') renderCheck();
     if (tab === 'json') renderJson();
     if (tab === 'data') renderData();
@@ -3837,6 +4458,7 @@
     let flows, meta, sources;
     try {
       [flows, meta, sources] = await Promise.all([BACKEND.call('listFlows'), BACKEND.call('listMeta'), BACKEND.call('listSources')]);
+      meta = Object.assign({}, meta, { collections: await kbCollections() });
     } catch (e) { list.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
     if (!pane.isConnected) return;
     const openId = S.flow.flowId, inDb = flows.some((f) => f.flowId === openId);
@@ -3885,7 +4507,8 @@
   }
 
   async function currentEnv(pkg) {
-    const [meta, sources, flows] = await Promise.all([BACKEND.call('listMeta'), BACKEND.call('listSources'), BACKEND.call('listFlows')]);
+    const [meta0, sources, flows, kcols] = await Promise.all([BACKEND.call('listMeta'), BACKEND.call('listSources'), BACKEND.call('listFlows'), kbCollections()]);
+    const meta = Object.assign({}, meta0, { collections: kcols });
     const here = {}, names = flows.map((f) => f.flowId);
     await Promise.all((pkg.flows || []).filter((f) => names.indexOf(f.flowId) >= 0).map(async (f) => {
       here[f.flowId] = (await BACKEND.call('loadFlow', { flowId: f.flowId })).definition;
@@ -3895,7 +4518,7 @@
       const ids = (l) => (l || []).map((x) => x.id);
       const [c, r, ai] = await Promise.all([BACKEND.call('listConnectors'), BACKEND.call('listRest').catch(() => []),
                                             BACKEND.call('listAi').catch(() => ({}))]);
-      present = { connectors: ids(c), endpoints: ids(r), providers: ids(ai && ai.providers) };
+      present = { connectors: ids(c), endpoints: ids(r), providers: ids(ai && ai.providers), collections: ids(kcols) };
     }
     return { meta, sources, flows: here, admin: isAdmin(), present };
   }
@@ -4083,6 +4706,26 @@
             sub: x.perSession > 1.2 ? 'answered ' + x.perSession.toFixed(1) + '× per conversation (corrections or retries)' : stepLabel(x.node),
             title: x.node + ': median ' + STATS.fmtSecs(x.medSecs) + ' to answer; ' + x.answers + ' answers in ' + x.sessions + ' conversations' }))));
       }
+      if ((s.chats || []).length) {
+        s.chats.forEach((ch) => {
+          const exits = ch.exits.map((e) => (e.exit === '(done)' ? 'Done' : e.exit === '(limit)' ? 'turn limit' : e.exit) + ' ' + e.count).join(' · ');
+          body.append(h('div', { class: 'ssec', text: 'Chat: ' + ch.node }),
+            h('table', { class: 'stable kv' }, h('tbody', {}, [
+              ['Conversations', STATS.fmtNum(ch.sessions)],
+              ['Questions', STATS.fmtNum(ch.turns) + (ch.turnsPerSession != null ? ' (' + ch.turnsPerSession.toFixed(1) + ' per conversation)' : '')],
+              ['Model calls', STATS.fmtNum(ch.calls)],
+              ['Tokens in / out', ch.in || ch.out ? STATS.fmtNum(ch.in) + ' / ' + STATS.fmtNum(ch.out) : 'not reported'],
+              ['Answers with citations', ch.citedShare == null ? '–' : STATS.fmtPct(ch.citedShare) + ' (' + ch.cited + ' of ' + ch.answers + ')'],
+              ['"I don\'t know" answers', ch.unknownShare == null ? '–' : STATS.fmtPct(ch.unknownShare) + ' (' + ch.unknown + ')'],
+              ['Ratings', '👍 ' + ch.up + ' · 👎 ' + ch.down],
+              ['Files attached', ch.uploads + (ch.uploadsFailed ? ' (' + ch.uploadsFailed + ' could not be read)' : '')]
+            ].map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] }))))),
+            exits ? h('p', { class: 'hint', text: 'Ways out: ' + exits }) : null,
+            ch.docs.length ? h('div', { class: 'ssub', text: 'Most cited documents' }) : null,
+            ch.docs.length ? barList(ch.docs.map((d) => ({ name: d.title, value: d.count, text: STATS.fmtNum(d.count), sub: '', title: d.title + ': cited ' + d.count + ' times' }))) : null);
+        });
+        body.append(h('p', { class: 'hint', text: 'Chat figures are counted from this FlowChat version on. "I don\'t know": answers that say the sources do not cover the question. Questions and answers themselves are only in Browse conversations.' }));
+      }
       if (s.agents.length) {
         body.append(h('div', { class: 'ssec', text: 'Agents' }),
           h('table', { class: 'stable' },
@@ -4172,7 +4815,8 @@
     const compact = (o) => { const t = JSON.stringify(o); return t.length > 300 ? t.slice(0, 300) + '…' : t; };
     if (e.dir === 'IN') {
       if (!e.node && !('value' in d) && !d.command) return h('div', { class: 'tsys' }, time, 'Started', Object.keys(d).length ? h('span', { class: 'mono', text: ' ' + compact(d) }) : null);
-      const v = 'value' in d ? (typeof d.value === 'object' ? compact(d.value) : String(d.value)) : d.command ? '[' + d.command + ']' : compact(d);
+      const v = d.command === 'upload' && d.file ? '📎 ' + (d.file.name || 'file') : d.command === 'feedback' ? (d.rating === 'down' ? '👎' : '👍') + ' on answer ' + d.turn
+        : 'value' in d ? (typeof d.value === 'object' ? compact(d.value) : String(d.value)) : d.command ? '[' + d.command + ']' : compact(d);
       return h('div', { class: 'tin' }, h('div', { class: 'tbub', text: v }), h('div', { class: 'tmeta' }, where, time));
     }
     if (e.dir === 'OUT') {
@@ -4180,7 +4824,9 @@
       if (Array.isArray(d.messages)) {
         // a turn (see "Turn protocol"): what the assistant said, then what it waits for
         const bubbles = d.messages.filter((x) => x && (x.text || x.title))
-          .map((x) => h('div', { class: 'tbub' + (x.type === 'error' ? ' err' : ''), text: x.text || x.title }));
+          .map((x) => !(x.citations || []).length ? h('div', { class: 'tbub' + (x.type === 'error' ? ' err' : ''), text: x.text || x.title })
+            : h('div', { class: 'tbub' }, h('div', { text: x.text }), h('div', { class: 'tcites' }, x.citations.map((c) =>
+                h('span', { class: 'tcite', title: c.excerpt || '', text: '[' + c.n + '] ' + c.title + (c.heading ? ' › ' + c.heading : '') + (c.collection ? '' : ' (attached)') })))));
         const w = d.await;
         if (!bubbles.length && w && w.label) bubbles.push(h('div', { class: 'tbub wait', text: 'Waits for: ' + w.label }));
         if (!bubbles.length && d.status && d.status !== 'in_progress') bubbles.push(h('div', { class: 'tbub wait', text: 'Ended (' + d.status + ')' }));
@@ -4197,7 +4843,7 @@
       o: String(src.objectName || '').toUpperCase(), k: String(src.keyColumn || '').toUpperCase(),
       v: String(src.versionColumn || '').toUpperCase(), r: src.rowFilter || '',
       f: (src.fields || []).map((f) => [f.field, String(f.column || f.field).toUpperCase(), f.type || 'VARCHAR2',
-        !!f.searchable, String(f.ops || 'eq').replace(/\s/g, ''), !!f.updatable, f.mask || ''])
+        !!f.searchable, String(f.ops || 'eq').replace(/\s/g, ''), !!f.updatable, f.mask || '', !!f.groupable, !!f.aggregatable])
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     });
   }
@@ -4227,6 +4873,7 @@
       try { S.ai = (await BACKEND.call('listAi')) || null; } catch (e) { S.ai = null; }
       // Older FC_DESIGNER packages have no listRest: then REST endpoints aren't checked.
       try { S.rest = (await BACKEND.call('listRest')) || null; } catch (e) { S.rest = null; }
+      await loadKb();
       // Older FC_DESIGNER packages have no listLovs: then lookup lists simply aren't checked.
       try { S.dbLovs = (await BACKEND.call('listLovs')) || []; lovError = null; } catch (e) { S.dbLovs = null; lovError = e.message; }
       await loadAdminInfo();
@@ -4408,7 +5055,7 @@
     if (kind === 'lovs') return Object.keys(lovUses());
     if (kind === 'connectors') return Object.keys(connectorUses());
     const key = { endpoints: 'endpoint', providers: 'provider' }[kind];
-    return key ? S.flow.nodes.map((n) => n[key]).filter(Boolean) : [].concat(...agentNodes().map((n) => n[kind] || []));
+    return key ? S.flow.nodes.map((n) => n[key]).filter(Boolean) : [].concat(...aiNodes().map((n) => n[kind] || []));
   }
   async function renderMeta(body, kind) {
     const m = META[kind], list = h('div', { class: 'metalist' }, h('p', { class: 'hint', text: 'Loading…' }));
@@ -4687,9 +5334,11 @@
       F('Address', inp('baseUrl', { mono: true, ph: 'https://llm.example.com/v1' }), 'An OpenAI-style API (vLLM, Ollama, LiteLLM and others), up to and including /v1.'),
       F('Model', inp('model', { mono: true, ph: 'openai/gpt-oss-120b' })), credInput(c, inp),
       F('Tool calling', sel([['native', 'Native'], ['json', 'JSON replies']], c.toolMode, (v) => { c.toolMode = v; }), 'Choose JSON replies if the test shows that the model does not call tools.'),
+      h('div', { class: 'f' }, checkbox(' Internal: runs on our own servers', c.internal, (v) => { c.internal = v; }),
+        h('div', { class: 'hint', text: 'Only internal models may be given records from data sources (Chat steps with data). Tick it only when no data leaves your network.' })),
       h('details', { class: 'f' }, h('summary', { text: 'More settings' }), h('div', { class: 'grid2' }, F('Temperature', inp('temperature', { type: 'number', step: 'any', ph: '0.2' })),
         F('Longest reply (tokens)', inp('maxTokens', { type: 'number', ph: 'server default' })), F('Timeout (seconds)', inp('timeout', { type: 'number', ph: '120' })), F('Wallet', inp('wallet', { mono: true, ph: "APEX's own wallet" }))), hd.box));
-    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'model', 'credential', 'wallet', 'toolMode', 'temperature', 'maxTokens', 'timeout', 'description']), { headers: hd.read() });
+    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'model', 'credential', 'wallet', 'toolMode', 'temperature', 'maxTokens', 'timeout', 'description']), { internal: !!c.internal, headers: hd.read() });
     env.def = def;
     body.append(testBox('providers', env, 'Sends one short message to the model. Nothing is saved.', null, () => ({}),
       (r) => (!r.ok || r.toolCall === undefined ? '' : r.toolCall ? 'Tool calling works.' : 'The model answered but did not call the test tool. If it keeps doing that, choose JSON replies.')));
@@ -4803,10 +5452,14 @@
       'insert into fc_data_sources (source_id, source_type, object_name, key_column, version_column, row_filter)',
       '  values (' + [q(id), "'TABLE'", q(src.objectName), q(src.keyColumn), q(src.versionColumn), q(src.rowFilter)].join(', ') + ');'
     ];
+    // GROUPABLE / AGGREGATABLE (02d_data_totals.sql) only when used, so the script also runs on older installs
+    const tot = (src.fields || []).some((f) => f.groupable || f.aggregatable);
     (src.fields || []).forEach((f) => {
-      lines.push('insert into fc_data_source_fields (source_id, field, column_name, data_type, searchable, search_ops, updatable, mask)');
+      lines.push('insert into fc_data_source_fields (source_id, field, column_name, data_type, searchable, search_ops, updatable, mask' +
+        (tot ? ', groupable, aggregatable' : '') + ')');
       lines.push('  values (' + [q(id), q(f.field), q(String(f.column || f.field).toUpperCase()), q(f.type || 'VARCHAR2'),
-        q(f.searchable ? 'Y' : 'N'), q(f.ops || 'eq'), q(f.updatable ? 'Y' : 'N'), q(f.mask)].join(', ') + ');');
+        q(f.searchable ? 'Y' : 'N'), q(f.ops || 'eq'), q(f.updatable ? 'Y' : 'N'), q(f.mask)]
+        .concat(tot ? [q(f.groupable ? 'Y' : 'N'), q(f.aggregatable && (f.type || 'VARCHAR2') === 'NUMBER' ? 'Y' : 'N')] : []).join(', ') + ');');
     });
     lines.push('commit;', '');
     return lines.join('\n');
@@ -4922,6 +5575,7 @@
           h('button', { class: 'x', text: '×', title: 'Remove field', onclick: () => { src.fields.splice(i, 1); catalogChanged(true); } })),
         h('div', { class: 'rowx', style: 'flex-wrap:wrap;gap:10px' },
           cb('searchable', 'searchable'), fin('ops', 'eq,starts', '110px'), cb('updatable', 'updatable'),
+          cb('groupable', 'group by'), (f.type || 'VARCHAR2') === 'NUMBER' ? cb('aggregatable', 'total') : null,
           sel([['', 'no mask'], ['last4', 'mask: last 4']], f.mask || '', (v) => { if (v) f.mask = v; else delete f.mask; catalogChanged(false); }))));
     });
     body.append(h('button', { class: 'lnk', text: '+ Add field', onclick: () => {
