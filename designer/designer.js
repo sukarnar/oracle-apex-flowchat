@@ -28,6 +28,7 @@
     { file: 'loan_application.json', label: 'Loan application', desc: 'Create: ask, branch, summary, submit' },
     { file: 'loan_chat.json', label: 'Loan questions (chat)', desc: 'Chat: answers from a data source, suggestions, exits, summary field' },
     { file: 'policy_chat.json', label: 'HR policy questions (chat)', desc: 'Chat with documents: answers from a collection, with numbered citations' },
+    { file: 'expense_chat.json', label: 'Expenses assistant (chat demo)', desc: 'Chat demo: own claims with totals, policy citations, attached receipts, then a claim form the chat has filled in' },
     { file: 'leave_agent_demo.json', label: 'Leave assistant (agent)', desc: 'Agent: gather then submit, book with a write tool, answer questions' },
     { file: 'update_application.json', label: 'Update application', desc: 'Search & update: find, change, save' },
     { file: 'update_application_public.json', label: 'Update (public page)', desc: 'Verify a one-time code, then find and update' },
@@ -218,6 +219,27 @@
           amount: 50000, phone: '+44 20 7946 0000', start_date: '2027-01-15', contact_ok: 'Y' }
       ]
     }
+  };
+  // The chat demo's claims (db/29_seed_expense_chat.sql): the signed-in user's rows plus shared sample rows, with Group by and Total fields.
+  DEFAULT_CATALOG.my_expenses = {
+    objectName: 'fc_demo_expense_claims', keyColumn: 'claim_id', versionColumn: '', rowFilter: "upper(t.employee) in (upper(:APP_USER), 'DEMO_SAMPLE')",
+    fields: [
+      { field: 'reference', column: 'REFERENCE', type: 'VARCHAR2', searchable: true, ops: 'eq', updatable: false },
+      { field: 'claim_date', column: 'CLAIM_DATE', type: 'DATE', searchable: true, ops: 'eq,gte,lte', updatable: false },
+      { field: 'category', column: 'CATEGORY', type: 'VARCHAR2', searchable: true, ops: 'eq', updatable: false, groupable: true },
+      { field: 'merchant', column: 'MERCHANT', type: 'VARCHAR2', searchable: true, ops: 'eq,contains', updatable: false },
+      { field: 'amount', column: 'AMOUNT', type: 'NUMBER', searchable: true, ops: 'eq,gte,lte', updatable: false, aggregatable: true },
+      { field: 'status', column: 'STATUS', type: 'VARCHAR2', searchable: true, ops: 'eq', updatable: false, groupable: true }
+    ],
+    sampleRows: [
+      { _key: 101, reference: 'EXP-26-0101', claim_date: '2026-09-08', category: 'TRAVEL', merchant: 'City Rail', amount: 189.9, status: 'PAID' },
+      { _key: 102, reference: 'EXP-26-0102', claim_date: '2026-09-09', category: 'HOTEL', merchant: 'Hotel Am Markt', amount: 262, status: 'PAID' },
+      { _key: 103, reference: 'EXP-26-0103', claim_date: '2026-09-09', category: 'MEALS', merchant: 'Bistro Nord', amount: 38.2, status: 'PAID' },
+      { _key: 117, reference: 'EXP-26-0117', claim_date: '2026-10-14', category: 'MILEAGE', merchant: 'Own car, 180 km', amount: 54, status: 'APPROVED' },
+      { _key: 124, reference: 'EXP-26-0124', claim_date: '2026-11-03', category: 'HOTEL', merchant: 'Harbour Inn', amount: 150, status: 'SUBMITTED' },
+      { _key: 125, reference: 'EXP-26-0125', claim_date: '2026-11-04', category: 'MEALS', merchant: 'Cafe Lumen', amount: 58.1, status: 'SUBMITTED' },
+      { _key: 126, reference: 'EXP-26-0126', claim_date: '2026-11-04', category: 'TRAVEL', merchant: 'Blue Cab', amount: 96.5, status: 'SUBMITTED' }
+    ]
   };
   // Public-page variant (db/10_verify_demo.sql): same table, rows limited to the verified email.
   DEFAULT_CATALOG.loan_apps_public = Object.assign(JSON.parse(JSON.stringify(DEFAULT_CATALOG.loan_apps)),
@@ -3705,7 +3727,9 @@
     steps.push({ reply: 'Another test answer. Edit the script in Test › Mocks to try tools and exits.' });
     return JSON.stringify(steps, null, 2);
   }
-  const chatScriptFor = (n) => (S.mocks['chat:' + n.id] !== undefined ? S.mocks['chat:' + n.id] : defaultChatScript(n));
+  // A chat step can bring its own Test script (testScript, e.g. the chat demo sample); Test › Mocks changes it for this session.
+  const chatScriptFor = (n) => (S.mocks['chat:' + n.id] !== undefined ? S.mocks['chat:' + n.id]
+    : Array.isArray(n.testScript) && n.testScript.length ? JSON.stringify(n.testScript, null, 2) : defaultChatScript(n));
 
   // REST call test doubles: Test never calls the API; each REST node answers with its mock.
   const restNodes = () => S.flow.nodes.filter((n) => n.type === 'rest');
@@ -5635,7 +5659,11 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const f = await r.json();
       const cat = catalog();   // make sure the sample's data sources exist in the catalog
-      (f.nodes || []).forEach((n) => { if (n.type === 'findRecord' && n.source && !cat[n.source] && DEFAULT_CATALOG[n.source]) cat[n.source] = clone(DEFAULT_CATALOG[n.source]); });
+      const need = (id) => { if (id && !cat[id] && DEFAULT_CATALOG[id]) cat[id] = clone(DEFAULT_CATALOG[id]); };
+      (f.nodes || []).forEach((n) => {
+        if (n.type === 'findRecord') need(n.source);
+        if (n.type === 'chat') (n.data || []).forEach((d) => need(d && d.source));
+      });
       testEngine = null;
       replaceFlow(checkShape(f), 'Loaded the ' + s.label + ' sample');
       return;

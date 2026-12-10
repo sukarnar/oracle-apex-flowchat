@@ -146,6 +146,7 @@
           "turns": { "type": "integer", "minimum": 1, "maximum": 30, "default": 8 },
           "summarise": { "type": "boolean", "default": true } } },
         "transcriptSlot": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,99}$", "description": "Gets a summary of the chat when it ends" },
+        "testScript": { "type": "array", "description": "Designer Test tab only: the scripted model steps ({reply} or {tool, args}) used instead of the default script. Ignored at run time.", "items": { "type": "object" } },
         "endWords": { "type": "array", "items": { "type": "string" } },
         "doneLabel": { "type": "string" }, "doneText": { "type": "string" }, "placeholder": { "type": "string" },
         "label": { "type": "string" }, "reprompt": { "type": "string" }, "limitText": { "type": "string" },

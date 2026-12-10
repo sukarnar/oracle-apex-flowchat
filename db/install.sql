@@ -45,6 +45,8 @@ prompt == Sample flow loan_application (country and branch lookup lists)
 @@13_seed_loan_flow.sql
 prompt == Phase E demo: expense_claim (line items, file answer, PII, debug)
 @@14_seed_expense_flow.sql
+prompt == Chat demo: expense_chat (claims with totals, policy documents if the knowledge base is installed, receipt uploads)
+@@29_seed_expense_chat.sql
 -- Optional REST API for non-APEX pages:
 -- @@08_ords_module.sql
 -- Optional Microsoft Teams outgoing webhooks (FC_TEAMS and its REST endpoint):

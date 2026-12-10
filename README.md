@@ -12,6 +12,7 @@ flows/      loan_application.json    sample "create" flow (collect answers, subm
             expense_claim.json       Phase E sample: line items (Repeat), a file answer, a PII answer, debug logging
             loan_chat.json           sample: Chat step that answers questions about loan applications (data source, suggestions, exits)
             policy_chat.json         sample: Chat step that answers from a document collection, with citations
+            expense_chat.json        sample (chat demo): own claims with totals, policy citations, attached receipts, hand-over to a claim form
             trip_booking.json        sample: new trip, change a saved one, or cancel one; contacts and destinations (Repeat), export/clearance questions, save, approval workflow
             flow.schema.json         JSON Schema for flow definitions
 designer/   index.html               visual flow designer (no dependencies)
@@ -51,6 +52,7 @@ db/         install.sql              first-time install: runs 01..07, 09..12 in 
             12_lov_demo.sql          FC_DEMO_BRANCHES and the lookup lists "countries" and "branches"
             13_seed_loan_flow.sql    generated: publishes loan_application with the country and branch lists
             14_seed_expense_flow.sql FC_DEMO_EXPENSES.submit_claim connector + publishes expense_claim
+            29_seed_expense_chat.sql chat demo: FC_DEMO_EXPENSE_CLAIMS, my_expenses source, save_expense_claim, sample_policies, expense_chat
             15_ai_tables.sql         FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS (Agent node registries)
             16_seed_agent_demo.sql   Agent demo: FC_DEMO_LEAVE tables and connectors, 3 tools, a skill, flow leave_agent_demo
             17_rest_endpoints.sql    FC_REST_ENDPOINTS (the APIs a REST call node may call)
@@ -94,6 +96,7 @@ tests/      engine.test.js           node tests/engine.test.js
             knowledge.test.js        node tests/knowledge.test.js (Chat documents: retrieval, numbered sources, search_documents, citations, roles)
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
+            expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -1392,6 +1395,30 @@ A Chat step can answer from document collections and cite them:
 - **Activity:** per Chat step, the Activity tab shows conversations, questions, model calls, tokens, the share of
   answers with citations and of "I don't know" answers, 👍 / 👎, uploads (and failed ones), ways out and the most
   cited documents (from `state.chatStats`; no question text). Browse conversations shows citations under answers.
+
+#### Chat demo: Expenses assistant
+
+`flows/expense_chat.json` shows every part of the Chat step in one flow. Open **Expenses assistant (chat demo)**
+in the designer's samples and go to **Test**. Ask these three questions in order (the first is a suggestion button;
+suggestions are shown only before the first question, so type or paste the other two):
+
+1. **"How much have I claimed per category?"**: `summarise_my_expenses` totals the user's claims by category
+   (data source `my_expenses`, Totals ticked, `category` and `status` marked group by, `amount` marked total).
+2. **"How much is paid for meals on a trip?"**: answered from the *Expenses policy* in `sample_policies`, with a
+   citation chip. Attach a `.txt` or `.md` receipt with the paperclip first to see an upload being read.
+3. **"Claim a 38.50 EUR team lunch at Luigi's…"**: the `new_claim` exit hands category, amount and payee to the
+   claim form. Those questions are skipped (`skipIfFilled`); only the date and the receipt are asked, then the
+   summary and **Submit claim** (connector `save_expense_claim`).
+
+In the Test tab the model is a script: the chat step's `testScript` (designer only, ignored at run time; change
+it in Test › Mocks). In APEX the real model answers, so any question works.
+
+**In the database:** `@29_seed_expense_chat.sql` (part of `install.sql`; after an upgrade run it on its own)
+creates `FC_DEMO_EXPENSE_CLAIMS` with seven shared sample claims, the `my_expenses` source, the
+`save_expense_claim` connector and the flow. Its row filter shows the signed-in user's claims plus the sample rows
+(`employee = 'DEMO_SAMPLE'`); for real use keep only `upper(t.employee) = upper(:APP_USER)`. If the knowledge base
+is installed it also adds the `sample_policies` collection (three short documents, embedded once a model is set);
+run the script again after installing the knowledge base. Register an AI provider `corp_llm` marked **Internal**.
 
 ## Run a flow from PL/SQL (batch mode)
 

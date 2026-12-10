@@ -20,6 +20,10 @@ drop package fc_designer;
 drop package fc_demo_connectors;
 drop package fc_demo_verify;
 drop package fc_demo_expenses;
+begin execute immediate 'drop package fc_demo_expense_chat'; exception when others then null; end;
+/
+begin execute immediate 'drop table fc_demo_expense_claims purge'; exception when others then null; end;
+/
 drop package fc_engine;
 drop package fc_data;
 drop table fc_demo_loan_apps purge;

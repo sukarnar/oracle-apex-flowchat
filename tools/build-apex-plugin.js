@@ -31,6 +31,7 @@ const DESIGNER = {
     ['flows/leave_agent_demo.json', 'leave_agent_demo.json', 'application/json'],
     ['flows/loan_chat.json', 'loan_chat.json', 'application/json'],
     ['flows/policy_chat.json', 'policy_chat.json', 'application/json'],
+    ['flows/expense_chat.json', 'expense_chat.json', 'application/json'],
     ['flows/update_application.json', 'update_application.json', 'application/json'],
     ['flows/update_application_public.json', 'update_application_public.json', 'application/json'],
     ['flows/trip_booking.json', 'trip_booking.json', 'application/json'],

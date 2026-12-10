@@ -1,0 +1,82 @@
+{
+  "flowId": "expense_chat",
+  "version": 1,
+  "name": "Expenses assistant (chat demo)",
+  "start": "chat",
+  "piiSlots": [],
+  "bindings": {},
+  "nodes": [
+    { "id": "chat", "type": "chat", "provider": "corp_llm", "label": "Expenses assistant",
+      "persona": "You are the expenses assistant of Example Corp.",
+      "instructions": "Answer questions about the user's own expense claims with the my_expenses tools; use summarise_my_expenses for totals and say which period and status you counted. Answer questions about the rules only from the policy documents and cite them. Amounts are in EUR. If the user attaches a receipt, read it and say whether it fits the policy (meal limit, receipt needed, alcohol never paid). When the user wants to claim a new expense, call use_exit new_claim with what you already know (category, amount, merchant, expense_date); leave out what you don't know. Never promise that a claim will be paid.",
+      "intro": "Hi {{app_user}}! I can tell you about your expense claims and the expenses policy. You can also attach a receipt and I'll check it against the policy.",
+      "suggestions": [
+        "How much have I claimed per category?",
+        "How much is paid for meals on a trip?",
+        "Claim a 38.50 EUR team lunch at Luigi's from yesterday"
+      ],
+      "answerMode": "sources",
+      "knowledge": {
+        "collections": ["sample_policies"],
+        "uploads": { "enabled": true, "maxFiles": 3, "maxSizeKb": 5120, "accept": ".pdf,.docx,.txt,.md,.html" },
+        "topK": 4
+      },
+      "data": [ { "source": "my_expenses", "allow": ["search", "get", "summarise"] } ],
+      "memory": { "turns": 8, "summarise": true },
+      "transcriptSlot": "chat_summary",
+      "endWords": ["done", "bye", "that's all"],
+      "doneLabel": "Done",
+      "exits": [
+        { "name": "new_claim", "description": "the user wants to claim a new expense now",
+          "next": "ask_category",
+          "fields": [
+            { "name": "category", "kind": "choice", "options": ["MEALS", "TRAVEL", "HOTEL", "MILEAGE", "OTHER"] },
+            { "name": "amount", "kind": "number", "min": 0.01, "max": 5000 },
+            { "name": "merchant", "kind": "text" },
+            { "name": "expense_date", "kind": "date" }
+          ] },
+        { "name": "talk_to_finance", "description": "the user asks for a person, disputes a decision or asks for an exception", "next": "handoff" }
+      ],
+      "limits": { "maxTurns": 30, "maxCallsPerTurn": 4, "maxTokensPerTurn": 4000 },
+      "next": "thanks", "onError": "fallback",
+      "errorMessage": "Sorry, the expenses assistant isn't available right now.",
+      "testScript": [
+        { "tool": "summarise_my_expenses", "args": { "fn": "sum", "measure": "amount", "groupBy": "category" } },
+        { "reply": "Here are your claims so far, by category (test script, from the sample rows):\n\n| Category | Total (EUR) |\n|---|---|\n| HOTEL | 412.00 |\n| TRAVEL | 286.40 |\n| MEALS | 96.30 |\n| MILEAGE | 54.00 |\n\nThat is 848.70 EUR in all. Ask about one category or a status for more detail." },
+        { "reply": "Meals during business travel are paid up to 40 EUR per day, and alcohol is never paid [S1]. Claim them within 30 days with a photo of the receipt." },
+        { "tool": "use_exit", "args": { "exit": "new_claim", "fields": { "category": "MEALS", "amount": 38.5, "merchant": "Luigi's" }, "message": "Let's put that claim together. I've filled in what you told me." } }
+      ],
+      "ui": { "x": 0, "y": 0 } },
+
+    { "id": "ask_category", "type": "ask", "slot": "category", "label": "Category", "skipIfFilled": true,
+      "prompt": "What kind of expense is it?",
+      "input": { "kind": "choice", "options": [
+        { "value": "MEALS", "label": "Meals" }, { "value": "TRAVEL", "label": "Travel (train, flight, taxi)" },
+        { "value": "HOTEL", "label": "Hotel" }, { "value": "MILEAGE", "label": "Mileage (private car)" },
+        { "value": "OTHER", "label": "Other" } ] },
+      "next": "ask_amount", "ui": { "x": -320, "y": 200 } },
+    { "id": "ask_amount", "type": "ask", "slot": "amount", "label": "Amount", "skipIfFilled": true,
+      "prompt": "How much was it, in EUR?", "input": { "kind": "number", "prefix": "€", "min": 0.01, "max": 5000 },
+      "next": "ask_merchant", "ui": { "x": -320, "y": 320 } },
+    { "id": "ask_merchant", "type": "ask", "slot": "merchant", "label": "Paid to", "skipIfFilled": true,
+      "prompt": "Who did you pay (shop, restaurant, company)?", "input": { "kind": "text", "minLength": 2, "maxLength": 100 },
+      "next": "ask_date", "ui": { "x": -320, "y": 440 } },
+    { "id": "ask_date", "type": "ask", "slot": "expense_date", "label": "Date", "skipIfFilled": true,
+      "prompt": "On which day?", "input": { "kind": "date", "maxDate": "today" },
+      "next": "ask_receipt", "ui": { "x": -320, "y": 560 } },
+    { "id": "ask_receipt", "type": "ask", "slot": "receipt", "label": "Receipt",
+      "prompt": "Please attach a photo or PDF of the receipt.",
+      "input": { "kind": "file", "accept": [".pdf", "image/*"], "maxSizeKb": 5120 },
+      "next": "review", "ui": { "x": -320, "y": 680 } },
+    { "id": "review", "type": "summary", "text": "Here's your claim. Please check it:", "confirmLabel": "Submit claim",
+      "next": "save", "ui": { "x": -320, "y": 800 } },
+    { "id": "save", "type": "submit", "connector": "save_expense_claim", "onSuccess": "saved", "onError": "review",
+      "ui": { "x": -320, "y": 920 } },
+    { "id": "saved", "type": "end", "text": "Thanks! Ask me about your claims any time to see where this one is.",
+      "ui": { "x": -320, "y": 1040 } },
+
+    { "id": "handoff", "type": "end", "text": "Finance will contact you within two working days.", "ui": { "x": -40, "y": 200 } },
+    { "id": "thanks", "type": "end", "text": "Thanks for chatting. Have a good day!", "ui": { "x": 200, "y": 200 } },
+    { "id": "fallback", "type": "end", "text": "Please email finance@example.com.", "ui": { "x": 440, "y": 200 } }
+  ]
+}
