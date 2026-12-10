@@ -195,6 +195,11 @@
   function outcomeOf(s) {
     return s.status !== 'in_progress' ? s.status : Date.now() - Date.parse(s.u) > 30 * 60000 ? 'abandoned' : 'active';
   }
+  function purgeCut(days) {
+    var d = Number(days);
+    if (!(d >= 1) || d !== Math.floor(d)) fail('invalid', 'the number of days must be a whole number of at least 1.');
+    return Date.now() - d * 86400000;
+  }
   function checkHistory() { if (FakeApex.admin !== 'yes') fail('forbidden', 'Only Admin tab users can see conversations: they hold personal data.'); }
 
   var handlers = {
@@ -391,6 +396,17 @@
       if (!s) fail('error', 'Conversation "' + p.sessionId + '" was not found (it may have been purged).');
       return { session: { id: s.id, flowId: s.flowId, version: s.v, user: s.user, outcome: outcomeOf(s), started: s.c, updated: s.u },
                events: clone(s.events) };
+    },
+    purgeCheck: function (db, p) {
+      if (FakeApex.admin !== 'yes') fail('forbidden', 'Only Admin tab users can delete conversations.');
+      var cut = purgeCut(p.days), old = activity(db).sessions.filter(function (s) { return Date.parse(s.u) < cut && (!p.flowId || s.flowId === p.flowId); });
+      return { conversations: old.length, events: old.reduce(function (n, s) { return n + s.events.length; }, 0), files: 0, cutoff: new Date(cut).toISOString() };
+    },
+    purgeConversations: function (db, p) {
+      if (FakeApex.admin !== 'yes') fail('forbidden', 'Only Admin tab users can delete conversations.');
+      var cut = purgeCut(p.days), a = activity(db), before = a.sessions.length;
+      a.sessions = a.sessions.filter(function (s) { return !(Date.parse(s.u) < cut && (!p.flowId || s.flowId === p.flowId)); });
+      return { deleted: before - a.sessions.length };
     },
     listRest: function (db) { return clone(db.rest || [{ id: 'fx_rates', baseUrl: 'https://api.example.com/v1', methods: 'GET', credential: true, description: 'Exchange rates (demo)' }]); },
     listLovs: function (db) { return clone((db.lovs || []).filter(function (l) { return l.enabled !== false; })); },

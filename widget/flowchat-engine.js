@@ -82,6 +82,12 @@
  * The node maps the JSON response into slots ("map": {slot: "$.path"}); 2xx -> next, 404 -> onNotFound
  * (when set), anything else -> onError (or the conversation fails).
  *
+ * Understand node: asks one open question ("3 days annual leave from next Monday"), sends the answer to
+ * options.aiProviders[node.provider] with the Ask nodes it may fill (node.fields: node ids, default every Ask; never
+ * files or hidden answers), and expects one JSON object {slot: value}. Each value goes through the same parsing and
+ * checks as a typed answer; the valid ones are filled and their questions skipped (Edit still changes them).
+ * A failed model call fills nothing: the questions are simply asked. Empty answer = skip.
+ *
  * Workflow node: starts an APEX workflow. In the browser engine pass options.startWorkflow(req) ->
  * {workflowId} (or the id itself), where req = {workflow (static id), applicationId, parameters:
  * [{name, value, formatMask}], detailKey, nodeId, sessionId, flowId, appUser}; the node's "parameters" are
@@ -601,6 +607,8 @@
       if (!n) return false;
       if (n.type === 'ask') return !!piiOf(n) || (ctx.flow.piiSlots || []).indexOf(n.slot) >= 0;
       if (n.type === 'agent') { var aw = ((st.agent || {})[n.id] || {}).waiting; return !!(aw && (aw.pii || aw.redact)); }
+      // free text that may hold the answers of PII questions is PII too
+      if (n.type === 'understand') return !!n.pii || understandTargets(ctx, n).some(function (t) { return !!piiOf(t) || (ctx.flow.piiSlots || []).indexOf(t.slot) >= 0; });
       var d = currentDef(ctx);
       return !!(d && piiOf(d));
     }
@@ -2259,6 +2267,7 @@
       switch (n.type) {
         case 'ask': say(ctx, 'text', interpolate(n.prompt, v)); break;
         case 'menu': if (n.prompt) say(ctx, 'text', interpolate(n.prompt, v)); break;
+        case 'understand': say(ctx, 'text', interpolate(n.prompt || 'Tell me what you need in a sentence or two.', v)); break;
         case 'agent': { var aw0 = ((st.agent || {})[n.id] || {}).waiting; if (aw0) (aw0.md ? sayMd(ctx, aw0.prompt) : say(ctx, 'text', aw0.prompt)); break; }
         case 'summary': ctx.out.push(summaryMessage(ctx, n)); break;
         case 'verify':
@@ -2419,6 +2428,13 @@
             if (nxt === null && st.status === 'failed') return;
             id = nxt;
             break;
+          case 'understand':
+            // Asked once: replaying an edit (or reaching it again) goes straight on, unless Back returns to it.
+            if ((ctx.replay || (st.understand || {})[id]) && ctx.forceAsk !== id) { id = node.next; break; }
+            ctx.replay = false; ctx.forceAsk = null;
+            st.current = id;
+            say(ctx, 'text', interpolate(node.prompt || 'Tell me what you need in a sentence or two.', view(ctx)));
+            return;
           case 'agent': {
             // Replaying an edit follows the finished agent's exit; otherwise the agent starts its task afresh.
             var ag = (st.agent || {})[id];
@@ -2472,7 +2488,7 @@
               dbg(ctx, { event: 'skip', node: id, reason: 'skipped' });
               id = node.next; break;
             }
-            if ((ctx.replay || node.skipIfFilled) && isFilled(st.slots[node.slot]) && ctx.forceAsk !== id) {
+            if ((ctx.replay || node.skipIfFilled || understood(st, node.slot)) && isFilled(st.slots[node.slot]) && ctx.forceAsk !== id) {
               // A lookup answer the list no longer offers (an answer it depends on changed) is asked again.
               if (!(node.input && node.input.optionsFrom) || await stillOffered(ctx, node)) {
                 dbg(ctx, { event: 'skip', node: id, reason: 'answered' });
@@ -2580,6 +2596,9 @@
           } else if (w) {
             aw = { type: 'ask', nodeId: n.id, slot: w.field || '#agent', label: w.label || 'Answer', input: clone(w.spec), value: null, agent: true };
           }
+        } else if (n.type === 'understand') {
+          aw = { type: 'ask', nodeId: n.id, slot: '#understand', label: n.label || 'Your request', value: null,
+                 input: { kind: 'text', required: false, maxLength: 2000, placeholder: n.placeholder || undefined } };
         } else if (n.type === 'menu') {
           aw = { type: 'ask', nodeId: n.id, slot: n.slot || '#menu', label: n.label || n.slot || 'Choice',
                  input: menuSpec(ctx, n), value: null, menu: true };
@@ -2715,7 +2734,7 @@
         Object.keys(view(ctx)).forEach(function (k) { touch(ctx, k); });
         await removeSessionFiles(ctx);
         st.slots = {}; st.history = []; st.editing = false; st.records = {}; st.results = {}; st.editingField = null;
-        st.verify = {}; st.verified = {}; st.verifiedLast = null; st.repeat = {}; st.bulk = {}; st.menus = {}; st.agent = {};
+        st.verify = {}; st.verified = {}; st.verifiedLast = null; st.repeat = {}; st.bulk = {}; st.menus = {}; st.agent = {}; st.understand = {};
         seedContext(ctx);
         say(ctx, 'text', "Okay, let's start over.");
         await run(ctx, ctx.flow.start);
@@ -2776,6 +2795,8 @@
         }
       } else if (node.type === 'menu') {
         await handleMenu(ctx, node, payload);
+      } else if (node.type === 'understand') {
+        await handleUnderstand(ctx, node, payload);
       } else if (node.type === 'agent') {
         await handleAgent(ctx, node, payload);
       } else if (node.type === 'summary') {
@@ -2793,6 +2814,84 @@
         await handleBulk(ctx, node, payload, cmd);
       }
       await ensureOptions(ctx);
+    }
+
+    // ---- understand: one open answer fills several questions (an AI model reads it; normal checks apply)
+    // The Ask nodes an Understand node may fill: its "fields" (node ids), else every Ask in the flow.
+    // Files and hidden answers (redact) are never filled from free text.
+    function understandTargets(ctx, node) {
+      var ids = node.fields && node.fields.length ? node.fields : null;
+      return ctx.flow.nodes.filter(function (n) {
+        if (n.type !== 'ask' || !n.slot || (ids && ids.indexOf(n.id) < 0)) return false;
+        var k = (n.input && n.input.kind) || 'text';
+        return k !== 'file' && !n.redact;
+      });
+    }
+    function understandFieldLine(ctx, n) {
+      var spec = eff(ctx, n.input) || {}, k = spec.kind || 'text';
+      var how = k === 'number' ? 'a number' : k === 'date' ? 'a date as YYYY-MM-DD' : k === 'yesno' ? '"Y" or "N"'
+        : k === 'email' ? 'an email address' : k === 'choice'
+          ? 'one of these values: ' + (spec.options || []).map(function (o) { return JSON.stringify(String(o.value)) + (o.label && o.label !== o.value ? ' (' + o.label + ')' : ''); }).join(', ')
+          : 'text';
+      return '- ' + n.slot + ': ' + (n.label || n.slot) + (n.prompt ? ' (asked as: ' + interpolate(n.prompt, view(ctx)).slice(0, 200) + ')' : '') + '. Give ' + how + '.';
+    }
+    function isoToday() {
+      var d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    async function handleUnderstand(ctx, node, payload) {
+      var st = ctx.st, text = String(payload.value == null ? '' : payload.value).trim(), filled = [], rejected = [];
+      st.understand = st.understand || {};
+      if (node.slot) { st.slots[node.slot] = text || null; touch(ctx, node.slot); }
+      if (text) {
+        var targets = understandTargets(ctx, node), got = null;
+        await ensureOptions(ctx);
+        var day = new Date();
+        var sys = ['You read what a person wrote and pick out values for a form. Today is ' + isoToday() + ' (' +
+          ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day.getDay()] + ').',
+          'Fields:'].concat(targets.map(function (n) { return understandFieldLine(ctx, n); })).concat([
+          node.hint ? 'Notes: ' + node.hint : '',
+          'Reply with exactly one JSON object and nothing else: {"<field>": <value>, ...}. Include only fields the person clearly stated; ' +
+          'leave out anything unclear or not mentioned. Never guess.']).filter(Boolean).join('\n');
+        var t0 = Date.now(), res = null;
+        try {
+          var p = providerOf(node);
+          res = await Promise.resolve(p.call({ provider: node.provider, sessionId: ctx.sid, flowId: ctx.flow.flowId, nodeId: node.id,
+            toolMode: 'json', purpose: 'understand', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }] })) || {};
+          var m = res.choices && res.choices[0] ? res.choices[0].message || {} : res;
+          got = parseJsonReply(m.content);
+        } catch (e) { dbg(ctx, { event: 'understandFailed', node: node.id, reason: e.message }); }
+        var use = st.usage = st.usage || {}, u = use[node.id] = use[node.id] || { calls: 0, ms: 0, tools: 0, in: 0, out: 0 };
+        var tok = (res && res.usage) || {};
+        u.calls++; u.ms += Date.now() - t0; u.in += Number(tok.prompt_tokens) || 0; u.out += Number(tok.completion_tokens) || 0;
+        if (got && typeof got === 'object') {
+          for (var i = 0; i < targets.length; i++) {
+            var n = targets[i], raw = got[n.slot];
+            if (raw === undefined || raw === null || raw === '') continue;
+            if (typeof raw === 'boolean') raw = raw ? 'Y' : 'N';
+            var spec = eff(ctx, n.input) || {};
+            var parsed = parseValue(spec, typeof raw === 'object' ? JSON.stringify(raw) : String(raw));
+            var err = parsed.error || await validate(ctx, n, parsed.value);
+            if (err || parsed.value === null) { rejected.push(n.slot); continue; }
+            st.slots[n.slot] = parsed.value; touch(ctx, n.slot);
+            filled.push(n.slot);
+            await ensureOptions(ctx);   // a lookup list may depend on what was just filled
+          }
+        }
+        dbg(ctx, { event: 'understand', node: node.id, ms: Date.now() - t0, filled: filled, rejected: rejected.length ? rejected : undefined });
+      }
+      st.understand[node.id] = { filled: filled };
+      if (filled.length && node.confirm !== false) {
+        var list = filled.map(function (s) { var n = ctx.slotNodes[s]; return (n && n.label || s) + ': ' + displayValue(ctx, s); }).join(' · ');
+        say(ctx, 'text', interpolate(node.confirmText || 'Got it. {{understood}}', Object.assign({}, view(ctx), { understood: list })));
+      }
+      st.history.push(node.id);
+      await run(ctx, node.next);
+    }
+    // Was this slot filled by an Understand step (and not changed since)? Then its question is skipped.
+    function understood(st, slot) {
+      var u = st.understand || {};
+      return Object.keys(u).some(function (k) { return (u[k].filled || []).indexOf(slot) >= 0; }) && isFilled(st.slots[slot]);
     }
 
     async function handlePick(ctx, node, payload) {

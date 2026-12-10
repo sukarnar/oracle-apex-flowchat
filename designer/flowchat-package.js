@@ -83,6 +83,7 @@
         case 'lookup': case 'submit': case 'verify': case 'email': case 'teams': pushUnique(u.connectors, n.connector); break;
         case 'findRecord': case 'bulkUpdate': pushUnique(u.sources, n.source); break;
         case 'rest': pushUnique(u.endpoints, n.endpoint); break;
+        case 'understand': pushUnique(u.providers, n.provider); break;
         case 'agent':
           pushUnique(u.providers, n.provider);
           (n.tools || []).forEach(function (t) { pushUnique(u.tools, t); });

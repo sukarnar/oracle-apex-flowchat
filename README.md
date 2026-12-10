@@ -269,6 +269,15 @@ With `data-backend="apex"` the designer works directly against the database:
   - Sources: `FC_SESSIONS` and `FC_EVENTS` (no new tables). Large periods count only the newest 5,000 conversations.
     `designer/flowchat-stats.js` computes the figures (tested by `tests/stats.test.js`); the server actions are
     `flowStats`, `listConversations` and `loadConversation` in `FC_DESIGNER`.
+  - **Retention** (Admin tab): deletes conversations last active more than N days ago, for all flows or one, with
+    their logged events and uploaded files. **Check what would be deleted** counts them first; deleting asks once more.
+    For a nightly job, the tab shows a `DBMS_SCHEDULER` block to run once (it needs the CREATE JOB privilege):
+    ```sql
+    declare n number; begin n := fc_designer.purge_conversations(90); commit; end;
+    ```
+    `fc_designer.purge_conversations(p_older_than_days, p_flow_id)` returns how many it deleted; the caller commits.
+    The minimum is 1 day, so live conversations are never deleted. A Teams chat whose conversation was deleted
+    simply starts over.
 - **Package…** moves flows between environments (development, test, production):
   - **Export a package:** tick one or more flows. The open flow is exported as it is in the editor, the
     others as their published version (or latest draft). The `.fcpkg.json` file also holds everything they use:
@@ -1234,6 +1243,34 @@ Samples in the designer). It uses a provider registered as `corp_llm`.
   packages. **FC_ENGINE doesn't compile without that column**, so run it (or `15_ai_tables.sql`) before
   `04_fc_engine.pkb`. `install.sql` includes it.
 
+### Understand step (one sentence fills several questions)
+
+An **Understand** step asks one open question, for example *"Tell me about your leave, e.g. 3 days annual
+leave from next Monday"*. A model reads the answer and fills the Ask steps it covers; only the rest are asked.
+It is a lighter choice than an Agent when the flow is fixed and you just want people to say it all at once.
+
+```json
+{ "id": "describe", "type": "understand", "provider": "corp_gemma",
+  "prompt": "Tell me about your leave, e.g. \"3 days annual leave from next Monday\".",
+  "fields": ["ask_type", "ask_days", "ask_from"], "hint": "Holiday and vacation mean ANNUAL.",
+  "next": "ask_type" }
+```
+
+- `fields` lists the Ask **node ids** it may fill; leave it out to allow every Ask in the flow. File answers
+  and hidden answers (`redact`) are never filled from free text.
+- The model gets the field list (labels, types, choice values, today's date) and must reply with one JSON
+  object. Every value then goes through the same parsing and checks as a typed answer (type, options,
+  min/max, validators). Anything that fails is dropped and that question is asked as usual.
+- Filled questions are skipped. The Summary shows them with Edit, and Back returns to the open question.
+- `confirm: false` turns off the "Got it. Leave type: Annual leave · Days: 3" message; `confirmText` changes
+  it (`{{understood}}` is the list). `slot` keeps the typed sentence. An empty answer skips the step.
+- If the model fails or doesn't reply with JSON, nothing is filled and every question is asked.
+- The typed sentence is masked in logs when any question it may fill is PII.
+- It makes one model call per conversation, counted in Activity's agent usage. Any FC_AI_PROVIDERS
+  model works; a small, fast one is enough.
+- **In the designer:** the **Understand** palette item picks the provider and the questions it may fill.
+  In Test, a fixed JSON reply (Test tab > Mocks) stands in for the model.
+
 ## Run a flow from PL/SQL (batch mode)
 
 `FC_CLIENT.RUN` runs a flow with every answer given up front: for scheduler jobs, imports from other
@@ -1827,7 +1864,7 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
 
 ## Status and known limits
 
-- The JavaScript engine and widget are tested: 220 unit tests (`tests/engine.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
+- The JavaScript engine and widget are tested: 228 unit tests (`tests/engine.test.js`, `tests/understand.test.js`, `tests/redact.test.js`, `tests/note.test.js`, `tests/repeat-edit.test.js`, `tests/batch.test.js`, `tests/turns.test.js`, `tests/teams.test.js`, `tests/helpdesk.test.js`, `tests/cards.test.js`, `tests/channel.test.js`, `tests/workflow.test.js`, `tests/trip.test.js`,
   `tests/update.test.js`, `tests/verify.test.js`, `tests/lov.test.js`, `tests/mine.test.js`,
   `tests/appuser.test.js`, `tests/phase-e.test.js`, `tests/set.test.js`, `tests/menu.test.js`,
   `tests/email.test.js`, `tests/agent.test.js`, `tests/rest.test.js`, `tests/package.test.js`, `tests/stats.test.js`), plus manual end-to-end runs of the demos.
@@ -1836,13 +1873,15 @@ The server and the widget exchange exactly one JSON shape. Any backend that prod
   - The Agent node runs against real AI models.
   - The REST call node calls real APIs.
   - The designer's Admin tab (connectors, REST APIs, AI models, with their tests) works.
+  - The Activity tab (statistics, agent usage and conversation transcripts) works, so the FC_DESIGNER and
+    FC_ENGINE changes for it compile.
   - The Windows client runs flows through `FC_AUTOMATE`'s ORDS endpoints, including the list of flows.
   - Every FlowChat package compiles, including the parts listed below that haven't been run yet.
-- **Not compiled yet:** packages and activity on the server (`import_package`, `meta_count`, `flow_stats`,
-  `list_conversations` and `load_conversation` in `FC_DESIGNER`, and the tool card added to `listMeta`), and agent
-  usage in `FC_ENGINE` (`ag_usage`). Recompile `db/09_fc_designer.sql` and `db/04_fc_engine.pkb`. The designer side is
-  tested against `tests/fake-apex-backend.js`.
-- **Compiled, but not yet confirmed in use:** agent cards (`show_card`, `FC_AI_TOOLS.CARD`) and formatted
+- **Not compiled yet:** the Understand step (`und_targets`, `understood`, `und_call`, `und_field_line` and
+  `handle_understand` in `FC_ENGINE`). Recompile `db/04_fc_engine.pkb`; it is tested in the JS engine and the designer's Test tab.
+- **Not compiled yet:** retention (`purge_conversations`, `purge_check` and `purge_now` in `FC_DESIGNER`). Recompile
+  `db/09_fc_designer.sql`; the Retention section is tested against `tests/fake-apex-backend.js`.
+- **Compiled, but not yet confirmed in use:** importing a package (`import_package` in `FC_DESIGNER`); agent cards (`show_card`, `FC_AI_TOOLS.CARD`) and formatted
   agent text; REST tools (agent tools of type REST); the designer's editors for lookup lists, agent tools,
   skills and cards; hidden answers; database-error handling in Save changes and Bulk update (not yet
   tried against a real trigger); the Workflow node (needs APEX 23.2 or later, `APEX_WORKFLOW`); the

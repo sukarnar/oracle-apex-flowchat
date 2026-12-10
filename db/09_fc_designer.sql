@@ -18,6 +18,10 @@ create or replace package fc_designer authid definer as
   procedure ajax (p_admin_scheme in varchar2 default null);
   -- Same as ajax, callable from SQL*Plus / tests.
   function dispatch (p_action in varchar2, p_payload in clob) return clob;
+  -- Retention: deletes conversations last active more than p_older_than_days days ago (at least 1), with their
+  -- events and files. Returns how many. The caller commits. For a nightly job:
+  --   declare n number; begin n := fc_designer.purge_conversations(90); commit; end;
+  function purge_conversations (p_older_than_days in number, p_flow_id in varchar2 default null) return number;
 end fc_designer;
 /
 
@@ -1552,6 +1556,58 @@ create or replace package body fc_designer as
   end load_conversation;
 
   ------------------------------------------------------------------------------
+  -- retention: delete old conversations (Admin tab > Retention, or a scheduler job)
+  ------------------------------------------------------------------------------
+  function purge_cutoff (p_days in number) return timestamp with time zone is
+  begin
+    if p_days is null or p_days < 1 or p_days <> trunc(p_days) then
+      raise_application_error(-20050, 'INVALID: the number of days must be a whole number of at least 1.');
+    end if;
+    return systimestamp - numtodsinterval(p_days, 'DAY');
+  end purge_cutoff;
+
+  -- Deletes conversations last active more than p_older_than_days days ago (all flows, or one), with their
+  -- logged events and uploaded files (ON DELETE CASCADE). Returns how many. The caller commits.
+  function purge_conversations (p_older_than_days in number, p_flow_id in varchar2 default null) return number is
+    l_cut timestamp with time zone := purge_cutoff(p_older_than_days);
+  begin
+    delete from fc_sessions
+     where updated_at < l_cut and (p_flow_id is null or flow_id = p_flow_id);
+    return sql%rowcount;
+  end purge_conversations;
+
+  -- {"days", "flowId"} -> what a purge would delete: {conversations, events, files, cutoff}
+  function purge_check (p_in in json_object_t) return clob is
+    l_flow fc_flows.flow_id%type := jstr(p_in, 'flowId');
+    l_cut  timestamp with time zone;
+    l_out  json_object_t := json_object_t();
+    l_s    number;
+    l_e    number;
+    l_f    number;
+  begin
+    check_admin('Only Admin tab users can delete conversations.');
+    l_cut := purge_cutoff(to_number(jstr(p_in, 'days') default null on conversion error));
+    select count(*) into l_s from fc_sessions where updated_at < l_cut and (l_flow is null or flow_id = l_flow);
+    select count(*) into l_e from fc_events e join fc_sessions s on s.session_id = e.session_id
+     where s.updated_at < l_cut and (l_flow is null or s.flow_id = l_flow);
+    select count(*) into l_f from fc_files f join fc_sessions s on s.session_id = f.session_id
+     where s.updated_at < l_cut and (l_flow is null or s.flow_id = l_flow);
+    l_out.put('conversations', l_s);
+    l_out.put('events', l_e);
+    l_out.put('files', l_f);
+    l_out.put('cutoff', iso(l_cut));
+    return ok(l_out);
+  end purge_check;
+
+  function purge_now (p_in in json_object_t) return clob is
+    l_out json_object_t := json_object_t();
+  begin
+    check_admin('Only Admin tab users can delete conversations.');
+    l_out.put('deleted', purge_conversations(to_number(jstr(p_in, 'days') default null on conversion error), jstr(p_in, 'flowId')));
+    return ok(l_out);
+  end purge_now;
+
+  ------------------------------------------------------------------------------
   function dispatch (p_action in varchar2, p_payload in clob) return clob is
     l_in json_object_t;
   begin
@@ -1585,6 +1641,8 @@ create or replace package body fc_designer as
       when 'flowStats'      then return flow_stats(l_in);
       when 'listConversations' then return list_conversations(l_in);
       when 'loadConversation'  then return load_conversation(l_in);
+      when 'purgeCheck'     then return purge_check(l_in);
+      when 'purgeConversations' then return purge_now(l_in);
       else raise_application_error(-20055, 'Unknown designer action "' || p_action || '".');
     end case;
   end dispatch;

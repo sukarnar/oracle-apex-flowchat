@@ -12,7 +12,7 @@
   function boot() {
 
   // ======================================================================== constants
-  const VERSION = '1.11.0 (activity)';
+  const VERSION = '1.13.0 (understand)';
   const NODE_W = 230;
   const BUILTIN_USER = 'app_user';   // {{app_user}}: the signed-in user, filled in by the server
   const STORE_KEY = 'flowchat-designer:v1';
@@ -140,6 +140,8 @@
                  make: (id) => ({ id, type: 'submit', connector: '' }) },
     agent:     { label: 'Agent',     color: '#0f766e', desc: 'An AI agent works toward a goal: asks questions, uses tools and skills, then fills fields or hands off.',
                  make: (id) => ({ id, type: 'agent', provider: '', goal: '', outputs: [] }) },
+    understand: { label: 'Understand', color: '#c026d3', desc: 'Ask one open question ("3 days leave from Monday"); an AI model fills the Ask steps it answers, and only the rest are asked.',
+                 make: (id) => ({ id, type: 'understand', provider: '', prompt: 'Tell me what you need in a sentence or two.' }) },
     email:     { label: 'Email',     color: '#ea580c', desc: 'Send an email built from the answers (APEX_MAIL, or a connector).',
                  make: (id) => ({ id, type: 'email', to: '', from: '', subject: '', body: '' }) },
     teams:     { label: 'Post to Teams', color: '#5b5fc7', desc: 'Post a card to a Teams channel (FC_TEAMS_CHANNELS). One way: nobody answers it.',
@@ -338,7 +340,7 @@
 
   function ports(n) {
     switch (n.type) {
-      case 'message': case 'ask': case 'set': return [{ key: 'next', label: 'next' }];
+      case 'message': case 'ask': case 'set': case 'understand': return [{ key: 'next', label: 'next' }];
       case 'summary': return [{ key: 'next', label: 'confirm' }];
       case 'lookup': return [{ key: 'next', label: 'next' }, { key: 'onNotFound', label: 'not found', optional: true }];
       case 'submit': return [{ key: 'onSuccess', label: 'success' }, { key: 'onError', label: 'error', optional: true }];
@@ -538,6 +540,7 @@
     S.flow.nodes.forEach((n) => {
       ports(n).forEach((p) => { if (getPort(n, p.key) === oldId) setPort(n, p.key, newId); });
     });
+    S.flow.nodes.forEach((n) => { if (n.type === 'understand' && n.fields) n.fields = n.fields.map((x) => (x === oldId ? newId : x)); });
     if (S.flow.start === oldId) S.flow.start = newId;
   }
 
@@ -913,6 +916,19 @@
         case 'lookup': case 'submit':
           if (!n.connector) add('error', TYPES[n.type].label + ' has no connector.', n.id);
           break;
+        case 'understand': {
+          if (!n.provider) add('error', 'Understand has no model provider.', n.id);
+          else if (BACKEND && S.ai && !S.ai.providers.some((p) => p.id === n.provider)) add('error', 'Provider "' + n.provider + '" is not in FC_AI_PROVIDERS (or not enabled).', n.id);
+          (n.fields || []).forEach((fid) => {
+            const a = byId(fid);
+            if (!a) add('error', 'It fills step "' + fid + '", which no longer exists.', n.id);
+            else if (!undFillable(a)) add('warning', '"' + fid + '" is a file or hidden answer; it is always asked.', n.id);
+          });
+          if (!undTargets(n).length) add('warning', 'There are no Ask steps for it to fill.', n.id);
+          if (n.slot && !/^[a-z][a-z0-9_]{0,99}$/.test(n.slot)) add('error', 'Field name "' + n.slot + '" must be lowercase letters, digits and _.', n.id);
+          ['prompt', 'confirmText', 'hint'].forEach((k) => placeholders(String(n[k] || '').replace(/\{\{\s*understood\s*\}\}/g, ''), n.id));
+          break;
+        }
         case 'agent': {
           if (!n.provider) add('error', 'Agent has no model provider.', n.id);
           else if (BACKEND && S.ai && !S.ai.providers.some((p) => p.id === n.provider)) add('error', 'Provider "' + n.provider + '" is not in FC_AI_PROVIDERS (or not enabled).', n.id);
@@ -1221,6 +1237,7 @@
       case 'menu': return (n.options || []).length ? (n.prompt || '') : 'No options yet';
       case 'lookup': case 'submit': return n.connector ? 'Calls ' + n.connector : '';
       case 'agent': return n.goal ? (n.provider ? '[' + n.provider + '] ' : '') + n.goal : 'No task yet';
+      case 'understand': return (n.provider ? '[' + n.provider + '] ' : '') + 'Fills ' + undTargets(n).map((a) => a.slot).join(', ');
       case 'email': return n.to ? 'To ' + n.to + (n.subject ? ': ' + n.subject : '') : 'No recipient yet';
       case 'teams': return n.channel ? 'Post to ' + n.channel + (n.title ? ': ' + n.title : '') : 'No channel yet';
       case 'workflow': return n.workflow ? 'Start ' + n.workflow + (Object.keys(n.parameters || {}).length ? ' (' + Object.keys(n.parameters).join(', ') + ')' : '') +
@@ -1605,7 +1622,7 @@
     );
     const editors = { message: textEditor, end: textEditor, ask: askEditor, condition: condEditor, lookup: connEditor, submit: connEditor,
                       summary: summaryEditor, verify: verifyEditor, findRecord: findEditor, changeFields: changeEditor, saveChanges: saveEditor,
-                      repeat: repeatEditor, bulkUpdate: bulkEditor, set: setEditor, menu: menuEditor, email: emailEditor, teams: teamsEditor, rest: restEditor, agent: agentEditor, workflow: workflowEditor };
+                      repeat: repeatEditor, bulkUpdate: bulkEditor, set: setEditor, menu: menuEditor, email: emailEditor, teams: teamsEditor, rest: restEditor, agent: agentEditor, workflow: workflowEditor, understand: understandEditor };
     body.append(editors[n.type](n));
     if (n.type !== 'condition' && n.type !== 'menu' && n.type !== 'agent' && n.type !== 'end') {
       body.append(h('h4', { class: 'sub', text: 'Connections' }));
@@ -2488,6 +2505,64 @@
     return wrap;
   }
 
+  // ---- understand: one open answer fills several Ask steps (an AI model reads it)
+  const understandNodes = () => S.flow.nodes.filter((n) => n.type === 'understand');
+  // Ask steps an Understand step may fill (its "fields", else all); never files or hidden answers.
+  const undFillable = (a) => a.type === 'ask' && a.slot && ((a.input || {}).kind || 'text') !== 'file' && !a.redact;
+  const undTargets = (n) => S.flow.nodes.filter((a) => undFillable(a) && (!(n.fields || []).length || n.fields.indexOf(a.id) >= 0));
+  function understandEditor(n) {
+    const wrap = h('div');
+    const cat = aiCat();
+    const provOpts = [['', 'provider…']].concat(cat.providers.map((p) => [p.id, p.id + (p.model ? ' (' + p.model + ')' : '')]));
+    if (n.provider && !cat.providers.some((p) => p.id === n.provider)) provOpts.push([n.provider, n.provider + (BACKEND ? ' (not in FC_AI_PROVIDERS)' : '')]);
+    wrap.append(F('Model provider', sel(provOpts, n.provider || '', (v) => mutate(() => setOrDelete(n, 'provider', v), { panel: true }), { mono: true }),
+      'Registered in FC_AI_PROVIDERS. One short call per conversation; a fast, small model is enough.'));
+    const pr = bound(() => n.prompt, (v) => setOrDelete(n, 'prompt', v), { key: n.id + '.uprompt', multiline: true, rows: 2,
+      placeholder: 'Tell me what you need in a sentence or two, e.g. "3 days annual leave from next Monday".' });
+    wrap.append(F('Question', pr, 'An example in the question helps people say everything at once.'), slotChips(pr));
+    wrap.append(F('Placeholder (optional)', bound(() => n.placeholder, (v) => setOrDelete(n, 'placeholder', v), { key: n.id + '.uph', placeholder: 'Type your request' })));
+
+    const asks = S.flow.nodes.filter(undFillable);
+    const chosen = n.fields || [];
+    const box = h('div', { class: 'card' }, h('div', { class: 'card-h', text: 'Questions it may fill' }));
+    if (!asks.length) box.append(h('p', { class: 'hint', text: 'Add Ask steps after this one: they are what it fills.' }));
+    box.append(h('p', { class: 'hint', text: chosen.length ? 'Only the ticked questions are filled.' : 'None ticked: every question below may be filled.' }));
+    asks.forEach((a) => box.append(checkbox((a.label || a.slot) + ' (' + a.slot + ', ' + ((a.input || {}).kind || 'text') + ')', chosen.indexOf(a.id) >= 0,
+      (c) => mutate(() => {
+        const list = (n.fields || []).filter((x) => x !== a.id);
+        if (c) list.push(a.id);
+        if (list.length) n.fields = list; else delete n.fields;
+      }, { panel: true }))));
+    wrap.append(box);
+    wrap.append(F('Notes for the model (optional)', bound(() => n.hint, (v) => setOrDelete(n, 'hint', v), { key: n.id + '.uhint', multiline: true, rows: 2,
+      placeholder: '"Holiday" and "vacation" mean ANNUAL. A week is 5 days.' }), 'Company words, synonyms, defaults it may assume.'));
+    wrap.append(F('Optional text field (slot)', bound(() => n.slot, (v) => setOrDelete(n, 'slot', v.trim()), { mono: true, key: n.id + '.uslot', placeholder: 'request_text' }),
+      'Keeps what the person typed, e.g. for a Submit or an email.'));
+    wrap.append(checkbox('Say what was understood ("Got it. Leave type: Annual leave · Days: 3")', n.confirm !== false,
+      (c) => mutate(() => { if (c) delete n.confirm; else n.confirm = false; }, { panel: true })));
+    if (n.confirm !== false) {
+      wrap.append(F('Message (optional)', bound(() => n.confirmText, (v) => setOrDelete(n, 'confirmText', v), { key: n.id + '.uconf', placeholder: 'Got it. {{understood}}' }),
+        '{{understood}} is the list of answers it filled.'));
+    }
+    wrap.append(h('div', { class: 'card' }, h('div', { class: 'hint', style: 'margin:0', text:
+      'Each value the model picks out is checked exactly like a typed answer (type, options, min/max, validators); anything that fails, or that it is unsure of, is simply asked. ' +
+      'Filled questions are skipped, the Summary shows them with Edit, and the model never sees hidden answers or files. If the model fails, every question is asked as usual. ' +
+      'Leaving the answer empty skips the step.' }),
+      h('button', { class: 'lnk', text: 'Edit the test reply →', onclick: () => setTab('test') })));
+    return wrap;
+  }
+  // Test: a fixed model reply instead of a real call.
+  function defaultUndMock(n) {
+    const out = {};
+    undTargets(n).slice(0, 2).forEach((a) => {
+      const sp = a.input || {}, k = sp.kind || 'text';
+      out[a.slot] = k === 'number' ? (sp.min != null ? sp.min : 1) : k === 'date' ? new Date().toISOString().slice(0, 10)
+        : k === 'yesno' ? 'Y' : k === 'choice' ? ((sp.options || [])[0] || {}).value || 'option' : k === 'email' ? 'test@example.com' : 'example';
+    });
+    return JSON.stringify(out, null, 2);
+  }
+  const undMockFor = (n) => (S.mocks['und:' + n.id] !== undefined ? S.mocks['und:' + n.id] : defaultUndMock(n));
+
   // ---- agent
   const AGENT_KINDS = [['text', 'Text'], ['number', 'Number'], ['date', 'Date'], ['email', 'Email'], ['yesno', 'Yes / no'], ['choice', 'Choice'],
                        ['file', 'File (the user uploads it)']];
@@ -3252,6 +3327,16 @@
       const reg = (aiCat().skills || []).find((x) => x.id === id) || {};
       skills[id] = { name: reg.name || id, description: reg.description || id, content: '(In the database this is the FC_AI_SKILLS text.)' };
     }));
+    understandNodes().forEach((n) => {
+      if (!n.provider) return;
+      const agentFn = providers[n.provider];
+      providers[n.provider] = (req) => {
+        if (req.purpose !== 'understand') return agentFn(req);
+        const node = understandNodes().find((x) => x.id === req.nodeId);
+        try { JSON.parse(undMockFor(node)); } catch (e) { throw new Error('The test reply for "' + req.nodeId + '" is not valid JSON.'); }
+        return { content: undMockFor(node) };
+      };
+    });
     return { providers, tools, skills };
   }
 
@@ -3302,8 +3387,8 @@
     const ids = Object.keys(uses);
     const srcs = sourceUses();
     const lvs = Object.keys(lovUses());
-    const agents = agentNodes(), tids = agentToolIds(), rests = restNodes(), wfs = workflowNodes();
-    if (!ids.length && !srcs.length && !lvs.length && !agents.length && !rests.length && !wfs.length) { box.append(h('p', { class: 'hint', text: 'This flow calls no connectors, data sources or lookup lists.' })); return; }
+    const agents = agentNodes(), tids = agentToolIds(), rests = restNodes(), wfs = workflowNodes(), unds = understandNodes();
+    if (!ids.length && !srcs.length && !lvs.length && !agents.length && !rests.length && !wfs.length && !unds.length) { box.append(h('p', { class: 'hint', text: 'This flow calls no connectors, data sources or lookup lists.' })); return; }
     const jsonArea = (get, key, rows, isArr) => {
       const ta = h('textarea', { class: 'in mono', rows, spellcheck: 'false' });
       ta.value = get();
@@ -3333,6 +3418,14 @@
           h('button', { class: 'btn', text: '500', onclick: () => { S.mocks['rest:' + n.id] = JSON.stringify({ status: 500, body: { message: 'Server error' } }, null, 2); save(); renderMocks(); } }),
           h('button', { class: 'btn', text: 'Timeout', onclick: () => { S.mocks['rest:' + n.id] = JSON.stringify({ error: 'no answer within 20 seconds' }, null, 2); save(); renderMocks(); } })),
         jsonArea(() => restMockFor(n), 'rest:' + n.id, 6, false)));
+    });
+    unds.forEach((n) => {
+      box.append(h('div', { class: 'card mock' },
+        h('div', { class: 'card-h' }, h('span', { class: 'mono grow', text: n.id }), h('span', { class: 'chip', text: 'understand reply' })),
+        h('p', { class: 'hint', text: 'Test uses this reply instead of calling ' + (n.provider || 'the model') + ': {"field": value, ...} for whatever the test sentence would contain. In APEX the real model reads the answer.' }),
+        h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Reset to default', onclick: () => { delete S.mocks['und:' + n.id]; save(); renderMocks(); } }),
+          h('button', { class: 'btn', text: 'Understands nothing', onclick: () => { S.mocks['und:' + n.id] = '{}'; save(); renderMocks(); } })),
+        jsonArea(() => undMockFor(n), 'und:' + n.id, 6, false)));
     });
     agents.forEach((n) => {
       box.append(h('div', { class: 'card mock' },
@@ -4462,16 +4555,61 @@
     if (a !== 'yes') {
       body.append(h('div', { class: 'ptitle', text: 'Admin' }),
         h('p', { class: 'pdesc', text: a === 'error' ? 'The authorization scheme named for this tab does not exist in this application, or could not be checked.'
-          : 'This tab manages connectors, REST APIs and AI models. It is off until you choose who may use it.' }),
+          : 'This tab manages connectors, REST APIs, AI models, conversation transcripts and their retention. It is off until you choose who may use it.' }),
         h('ol', { class: 'steps' }, h('li', { text: 'In App Builder, open Shared Components > Authorization Schemes and create a scheme for your administrators.' }),
           h('li', { text: ROOT.dataset.ajaxIdentifier ? 'Edit this region and enter the scheme\'s name in Attributes > Admin Authorization Scheme.'
             : "Change the FC_DESIGNER page process to fc_designer.ajax(p_admin_scheme => 'your scheme name');" }),
           h('li', { text: 'Reload this page.' })));
       return;
     }
-    body.append(kindTabs(ADMIN_KINDS.map((k) => [k, META[k].label]), adminKind, (k) => { adminKind = k; renderAdmin(); }));
-    renderMeta(body, adminKind);
+    body.append(kindTabs(ADMIN_KINDS.map((k) => [k, META[k].label]).concat([['retention', 'Retention']]), adminKind, (k) => { adminKind = k; renderAdmin(); }));
+    if (adminKind === 'retention') renderRetention(body); else renderMeta(body, adminKind);
   }
+  // Retention: delete conversations (and their events and files) last active more than N days ago.
+  let retention = { days: 90, flowId: '' };
+  function renderRetention(body) {
+    body.append(h('p', { class: 'pdesc', text: 'Conversations keep what people answered (FC_SESSIONS, FC_EVENTS, FC_FILES). Delete old ones to keep only what your ' +
+      'retention policy allows. Deleted conversations also leave the Activity statistics.' }));
+    const days = h('input', { class: 'in', type: 'number', min: '1', step: '1', value: String(retention.days), 'aria-label': 'Days',
+      style: 'width:90px', onchange: (e) => { retention.days = Number(e.target.value); job.textContent = jobSql(); out.textContent = ''; } });
+    const flow = sel([['', 'All flows']].concat(S.flow.flowId ? [[S.flow.flowId, S.flow.flowId]] : []), retention.flowId,
+      (v) => { retention.flowId = v; job.textContent = jobSql(); out.textContent = ''; });
+    const out = h('div', { 'aria-live': 'polite' });
+    const req = () => ({ days: retention.days, flowId: retention.flowId || null });
+    const check = async () => {
+      out.replaceChildren(h('p', { class: 'hint', text: 'Counting…' }));
+      let r;
+      try { r = await BACKEND.call('purgeCheck', req()); } catch (e) { out.replaceChildren(h('div', { class: 'prob error', text: metaError(e) })); return; }
+      const what = (retention.flowId ? '"' + retention.flowId + '"' : 'all flows');
+      if (!r.conversations) { out.replaceChildren(h('p', { class: 'hint', text: 'No conversations of ' + what + ' were last active before ' + fmtWhen(r.cutoff) + '.' })); return; }
+      out.replaceChildren(
+        h('div', { class: 'prob warning', text: STATS.fmtNum(r.conversations) + ' conversation(s) of ' + what + ' were last active before ' + fmtWhen(r.cutoff) +
+          ', with ' + STATS.fmtNum(r.events) + ' logged event(s) and ' + STATS.fmtNum(r.files) + ' uploaded file(s).' }),
+        h('button', { class: 'btn danger', text: 'Delete ' + STATS.fmtNum(r.conversations) + ' conversation(s)', onclick: async (e) => {
+          if (!window.confirm('Delete ' + r.conversations + ' conversation(s) of ' + what + ' permanently, with their events and files? This cannot be undone.')) return;
+          e.currentTarget.disabled = true;
+          try {
+            const d = await BACKEND.call('purgeConversations', req());
+            out.replaceChildren(h('div', { class: 'prob ok', text: 'Deleted ' + STATS.fmtNum(d.deleted) + ' conversation(s).' }));
+            activity.flowId = null;   // the statistics change
+          } catch (x) { out.replaceChildren(h('div', { class: 'prob error', text: metaError(x) })); }
+        } }));
+    };
+    const jobSql = () => {
+      const d = Math.max(1, Math.floor(retention.days) || 90), f = retention.flowId ? ", '" + retention.flowId + "'" : '';
+      return "begin\n  dbms_scheduler.create_job(\n    job_name        => 'FC_PURGE_CONVERSATIONS',\n    job_type        => 'PLSQL_BLOCK',\n" +
+        "    job_action      => 'declare n number; begin n := fc_designer.purge_conversations(" + d + f.replace(/'/g, "''") + "); commit; end;',\n" +
+        "    repeat_interval => 'FREQ=DAILY;BYHOUR=2',\n    enabled         => true);\nend;\n/";
+    };
+    const job = h('pre', { class: 'state', text: jobSql() });
+    body.append(
+      h('div', { class: 'rowx actbar' }, h('span', { text: 'Last active more than' }), days, h('span', { text: 'days ago, in' }), flow),
+      h('button', { class: 'btn', text: 'Check what would be deleted', onclick: check }), out,
+      h('div', { class: 'ssec', text: 'Every night' }),
+      h('p', { class: 'hint', text: 'To delete old conversations automatically, run this once in SQL Workshop or SQLcl as the FlowChat schema (it needs the CREATE JOB privilege).' }),
+      job, h('button', { class: 'btn', text: 'Copy', onclick: () => { navigator.clipboard.writeText(jobSql()).then(() => toast('Copied')).catch(() => toast('Select the text and copy it.')); } }));
+  }
+
 
   // Friendlier causes for the errors Oracle reports when it can't reach a host.
   function netHint(t) {

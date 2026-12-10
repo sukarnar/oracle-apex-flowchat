@@ -4482,7 +4482,7 @@ create or replace package body fc_engine as
         l_id := str(l_n, 'verified');
       elsif l_type = 'bulkUpdate' then
         l_id := str(l_n, 'done');
-      elsif l_type in ('message', 'lookup', 'set', 'email', 'teams', 'rest', 'workflow') then
+      elsif l_type in ('message', 'lookup', 'set', 'email', 'teams', 'rest', 'workflow', 'understand') then
         l_id := str(l_n, 'next');
       else
         exit;
@@ -4490,6 +4490,139 @@ create or replace package body fc_engine as
     end loop;
     if str(c.state, 'status') = 'completed' then p_done := p_total; end if;
   end progress;
+
+  -- ---- understand: one open answer fills several questions (an AI model reads it; normal checks apply)
+  -- The Ask nodes an Understand node may fill: its "fields" (node ids), else every Ask in the flow.
+  -- Files and hidden answers (redact) are never filled from free text.
+  function und_targets (c in out nocopy t_ctx, p_node in json_object_t) return json_array_t is
+    l_ids   json_array_t := arr(p_node, 'fields');
+    l_nodes json_array_t := arr(c.flow, 'nodes');
+    l_out   json_array_t := json_array_t();
+    l_n     json_object_t;
+    l_ok    boolean;
+  begin
+    for i in 0 .. l_nodes.get_size - 1 loop
+      l_n := treat(l_nodes.get(i) as json_object_t);
+      if str(l_n, 'type') = 'ask' and str(l_n, 'slot') is not null
+         and nvl(str(input_spec(l_n), 'kind'), 'text') <> 'file'
+         and nvl(str(l_n, 'redact'), 'false') = 'false' then
+        l_ok := l_ids.get_size = 0;
+        for j in 0 .. l_ids.get_size - 1 loop
+          if el_str(l_ids.get(j)) = str(l_n, 'id') then l_ok := true; end if;
+        end loop;
+        if l_ok then l_out.append(l_n); end if;
+      end if;
+    end loop;
+    return l_out;
+  end und_targets;
+
+  -- Was this slot filled by an Understand step (and not cleared since)? Then its question is skipped.
+  function understood (c in out nocopy t_ctx, p_slot in varchar2) return boolean is
+    l_u    json_object_t := obj(c.state, 'understand');
+    l_keys json_key_list;
+    l_f    json_array_t;
+  begin
+    if l_u is null or str(c.slots, p_slot) is null then return false; end if;
+    l_keys := l_u.get_keys;
+    if l_keys is null then return false; end if;
+    for i in 1 .. l_keys.count loop
+      l_f := arr(obj(l_u, l_keys(i)), 'filled');
+      for j in 0 .. l_f.get_size - 1 loop
+        if el_str(l_f.get(j)) = p_slot then return true; end if;
+      end loop;
+    end loop;
+    return false;
+  end understood;
+
+  -- The model's reply to an Understand step as a JSON object (null when it failed or wasn't JSON).
+  function und_call (c in out nocopy t_ctx, p_node in json_object_t, p_system in varchar2, p_text in varchar2) return json_object_t is
+    l_p    fc_ai_providers%rowtype := ag_provider(str(p_node, 'provider'));
+    l_body json_object_t := json_object_t();
+    l_msgs json_array_t  := json_array_t();
+    l_m    json_object_t;
+    l_hdr  json_object_t;
+    l_keys json_key_list;
+    l_n    pls_integer;
+    l_resp clob;
+    l_root json_object_t;
+    l_s    varchar2(32767);
+    l_i    pls_integer;
+    l_j    pls_integer;
+    l_t0   timestamp := systimestamp;
+    l_d    interval day to second;
+  begin
+    l_m := json_object_t(); l_m.put('role', 'system'); l_m.put('content', p_system); l_msgs.append(l_m);
+    l_m := json_object_t(); l_m.put('role', 'user');   l_m.put('content', p_text);   l_msgs.append(l_m);
+    l_body.put('model', l_p.model);
+    l_body.put('messages', l_msgs);
+    l_body.put('temperature', 0);
+    if l_p.max_tokens is not null then l_body.put('max_tokens', l_p.max_tokens); end if;
+    apex_web_service.g_request_headers.delete;
+    apex_web_service.g_request_headers(1).name  := 'Content-Type';
+    apex_web_service.g_request_headers(1).value := 'application/json';
+    if l_p.extra_headers is not null then
+      l_hdr  := json_object_t.parse(l_p.extra_headers);
+      l_keys := l_hdr.get_keys;
+      if l_keys is not null then
+        for i in 1 .. l_keys.count loop
+          l_n := apex_web_service.g_request_headers.count + 1;
+          apex_web_service.g_request_headers(l_n).name  := l_keys(i);
+          apex_web_service.g_request_headers(l_n).value := str(l_hdr, l_keys(i));
+        end loop;
+      end if;
+    end if;
+    l_resp := http_text(apex_web_service.make_rest_request_b(
+                p_url                  => rtrim(l_p.base_url, '/') || '/chat/completions',
+                p_http_method          => 'POST',
+                p_body                 => l_body.to_clob,
+                p_credential_static_id => l_p.credential_id,
+                p_wallet_path          => l_p.wallet_path,
+                p_transfer_timeout     => nvl(l_p.timeout_secs, 120)));
+    l_d := systimestamp - l_t0;
+    if apex_web_service.g_status_code not between 200 and 299 then
+      dbg_kv(c, 'understandFailed', str(p_node, 'id'), 'reason', 'HTTP ' || apex_web_service.g_status_code);
+      return null;
+    end if;
+    l_root := json_object_t.parse(l_resp);
+    ag_usage(c, str(p_node, 'id'), l_root,
+             round(extract(second from l_d) * 1000 + extract(minute from l_d) * 60000), 0);
+    l_m := treat(l_root.get_array('choices').get(0) as json_object_t).get_object('message');
+    if not (l_m.has('content') and l_m.get('content').is_string) then return null; end if;
+    l_s := dbms_lob.substr(l_m.get_clob('content'), 32000, 1);
+    l_i := instr(l_s, '{');
+    l_j := instr(l_s, '}', -1);
+    if l_i = 0 or l_j < l_i then return null; end if;
+    return json_object_t.parse(substr(l_s, l_i, l_j - l_i + 1));
+  exception
+    when others then
+      dbg_kv(c, 'understandFailed', str(p_node, 'id'), 'reason', substr(sqlerrm, 1, 300));
+      return null;
+  end und_call;
+
+  function und_field_line (c in out nocopy t_ctx, p_n in json_object_t) return varchar2 is
+    l_spec json_object_t := eff_spec(c, input_spec(p_n));
+    l_kind varchar2(30)  := nvl(str(l_spec, 'kind'), 'text');
+    l_how  varchar2(4000);
+    l_opts json_array_t;
+    l_o    json_object_t;
+  begin
+    l_how := case l_kind when 'number' then 'a number' when 'date' then 'a date as YYYY-MM-DD'
+                         when 'yesno' then '"Y" or "N"' when 'email' then 'an email address' else 'text' end;
+    if l_kind = 'choice' then
+      l_opts := arr(l_spec, 'options');
+      l_how := 'one of these values: ';
+      for i in 0 .. least(l_opts.get_size, 60) - 1 loop
+        l_o := treat(l_opts.get(i) as json_object_t);
+        l_how := substr(l_how || case when i > 0 then ', ' end || '"' || str(l_o, 'value') || '"'
+                 || case when str(l_o, 'label') is not null and str(l_o, 'label') <> str(l_o, 'value')
+                         then ' (' || str(l_o, 'label') || ')' end, 1, 3000);
+      end loop;
+    end if;
+    return '- ' || str(p_n, 'slot') || ': ' || nvl(str(p_n, 'label'), str(p_n, 'slot'))
+        || case when str(p_n, 'prompt') is not null
+                then ' (asked as: ' || substr(interpolate(str(p_n, 'prompt'), vals(c)), 1, 200) || ')' end
+        || '. Give ' || l_how || '.';
+  end und_field_line;
 
   procedure run (c in out nocopy t_ctx, p_start in varchar2) is
     l_id      varchar2(200) := p_start;
@@ -4524,6 +4657,18 @@ create or replace package body fc_engine as
         when 'set' then
           apply_set(c, l_node);
           l_id := str(l_node, 'next');
+
+        when 'understand' then
+          -- Asked once: replaying an edit (or reaching it again) goes straight on, unless Back returns to it.
+          if (c.replay or obj(obj(c.state, 'understand'), l_id) is not null) and nvl(c.force_ask, '~') <> l_id then
+            l_id := str(l_node, 'next');
+          else
+            c.replay := false;
+            c.force_ask := null;
+            c.state.put('current', l_id);
+            add_msg(c, 'text', interpolate(nvl(str(l_node, 'prompt'), 'Tell me what you need in a sentence or two.'), vals(c)));
+            return;
+          end if;
 
         when 'agent' then
           -- Replaying an edit follows the finished agent's exit; otherwise the agent starts its task afresh.
@@ -4639,7 +4784,7 @@ create or replace package body fc_engine as
 
         when 'ask' then
           l_slot  := str(l_node, 'slot');
-          l_skip  := (c.replay or get_bool(l_node, 'skipIfFilled'))
+          l_skip  := (c.replay or get_bool(l_node, 'skipIfFilled') or understood(c, l_slot))
                      and str(c.slots, l_slot) is not null
                      and nvl(c.force_ask, '~') <> l_id;
           l_stale := false;
@@ -4904,6 +5049,18 @@ create or replace package body fc_engine as
             l_aw.put('agent', true);
           end if;
         end if;
+
+      elsif l_type = 'understand' then
+        l_aw.put('type', 'ask');
+        l_aw.put('slot', '#understand');
+        l_aw.put('label', nvl(str(l_node, 'label'), 'Your request'));
+        l_spec := json_object_t();
+        l_spec.put('kind', 'text');
+        l_spec.put('required', false);
+        l_spec.put('maxLength', 2000);
+        if str(l_node, 'placeholder') is not null then l_spec.put('placeholder', str(l_node, 'placeholder')); end if;
+        l_aw.put('input', l_spec);
+        l_aw.put_null('value');
 
       elsif l_type = 'menu' then
         l_aw.put('type', 'ask');
@@ -5888,6 +6045,7 @@ create or replace package body fc_engine as
     l_list json_array_t  := arr(c.flow, 'piiSlots');
     l_fd   json_object_t;
     l_rs   json_object_t;
+    l_tg   json_array_t;
   begin
     if l_cur is null or not c.nodes.has(l_cur) then return false; end if;
     l_node := get_node(c, l_cur);
@@ -5910,6 +6068,16 @@ create or replace package body fc_engine as
         end if;
       when 'agent' then
         return get_bool(obj(ag_get(c, l_cur), 'waiting'), 'pii');
+      when 'understand' then
+        -- free text that may hold the answers of PII questions is PII too
+        if get_bool(l_node, 'pii') then return true; end if;
+        l_tg := und_targets(c, l_node);
+        for i in 0 .. l_tg.get_size - 1 loop
+          if pii_mode(treat(l_tg.get(i) as json_object_t)) is not null then return true; end if;
+          for j in 0 .. l_list.get_size - 1 loop
+            if el_str(l_list.get(j)) = str(treat(l_tg.get(i) as json_object_t), 'slot') then return true; end if;
+          end loop;
+        end loop;
       else null;
     end case;
     return false;
@@ -5949,6 +6117,90 @@ create or replace package body fc_engine as
   ------------------------------------------------------------------------------
   -- resume: the current question again, unchanged (after a page reload)
   ------------------------------------------------------------------------------
+  procedure handle_understand (c in out nocopy t_ctx, p_node in json_object_t, p_in in json_object_t) is
+    l_text    varchar2(4000) := substr(trim(str(p_in, 'value')), 1, 2000);
+    l_targets json_array_t;
+    l_sys     varchar2(32767);
+    l_got     json_object_t;
+    l_n       json_object_t;
+    l_slot    varchar2(200);
+    l_raw     varchar2(32767);
+    l_parsed  json_object_t;
+    l_err     varchar2(4000);
+    l_filled  json_array_t := json_array_t();
+    l_list    varchar2(4000);
+    l_u       json_object_t := obj(c.state, 'understand');
+    l_rec     json_object_t := json_object_t();
+    l_v       json_object_t;
+    l_ev      json_object_t;
+  begin
+    if l_u is null then l_u := json_object_t(); end if;
+    if str(p_node, 'slot') is not null then
+      if l_text is not null then c.slots.put(str(p_node, 'slot'), l_text); else c.slots.put_null(str(p_node, 'slot')); end if;
+      touch(c, str(p_node, 'slot'));
+    end if;
+    if l_text is not null then
+      l_targets := und_targets(c, p_node);
+      l_sys := 'You read what a person wrote and pick out values for a form. Today is '
+            || to_char(sysdate, 'YYYY-MM-DD') || ' (' || to_char(sysdate, 'fmDay', 'nls_date_language=english') || ').'
+            || chr(10) || 'Fields:';
+      for i in 0 .. l_targets.get_size - 1 loop
+        l_sys := substr(l_sys || chr(10) || und_field_line(c, treat(l_targets.get(i) as json_object_t)), 1, 30000);
+      end loop;
+      if str(p_node, 'hint') is not null then l_sys := l_sys || chr(10) || 'Notes: ' || str(p_node, 'hint'); end if;
+      l_sys := l_sys || chr(10) || 'Reply with exactly one JSON object and nothing else: {"<field>": <value>, ...}. '
+            || 'Include only fields the person clearly stated; leave out anything unclear or not mentioned. Never guess.';
+      l_got := und_call(c, p_node, l_sys, l_text);
+      if l_got is not null then
+        for i in 0 .. l_targets.get_size - 1 loop
+          l_n    := treat(l_targets.get(i) as json_object_t);
+          l_slot := str(l_n, 'slot');
+          if l_got.has(l_slot) and not l_got.get(l_slot).is_null then
+            if l_got.get(l_slot).is_boolean then
+              l_raw := case when l_got.get_boolean(l_slot) then 'Y' else 'N' end;
+            elsif l_got.get(l_slot).is_object or l_got.get(l_slot).is_array then
+              l_raw := l_got.get(l_slot).to_string;
+            else
+              l_raw := str(l_got, l_slot);
+            end if;
+            if l_raw is not null then
+              l_parsed := parse_value(eff_spec(c, input_spec(l_n)), l_raw);
+              l_err := str(l_parsed, 'error');
+              if l_err is null and str(l_parsed, 'value') is null then l_err := 'empty'; end if;
+              if l_err is null then l_err := validate(c, l_n, l_parsed); end if;
+              if l_err is null then
+                c.slots.put(l_slot, l_parsed.get('value'));
+                touch(c, l_slot);
+                l_filled.append(l_slot);
+              end if;
+            end if;
+          end if;
+        end loop;
+      end if;
+      l_ev := json_object_t();
+      l_ev.put('event', 'understand');
+      l_ev.put('node', str(p_node, 'id'));
+      l_ev.put('filled', l_filled);
+      dbg(c, str(p_node, 'id'), l_ev);
+    end if;
+    l_rec.put('filled', l_filled);
+    l_u.put(str(p_node, 'id'), l_rec);
+    c.state.put('understand', l_u);
+    if l_filled.get_size > 0 and nvl(str(p_node, 'confirm'), 'true') <> 'false' then
+      for i in 0 .. l_filled.get_size - 1 loop
+        l_slot := el_str(l_filled.get(i));
+        l_n := get_node(c, str(c.slot_nodes, l_slot));
+        l_list := substr(l_list || case when i > 0 then ' · ' end
+                  || nvl(str(l_n, 'label'), l_slot) || ': ' || display_value(c, l_slot), 1, 3000);
+      end loop;
+      l_v := vals(c);
+      l_v.put('understood', l_list);
+      add_msg(c, 'text', interpolate(nvl(str(p_node, 'confirmText'), 'Got it. {{understood}}'), l_v));
+    end if;
+    c.history.append(str(p_node, 'id'));
+    run(c, str(p_node, 'next'));
+  end handle_understand;
+
   procedure handle_menu (c in out nocopy t_ctx, p_node in json_object_t, p_in in json_object_t) is
     l_parsed json_object_t := parse_value(menu_spec(c, p_node), str(p_in, 'value'));
     l_val    varchar2(4000) := str(l_parsed, 'value');
@@ -6148,6 +6400,8 @@ create or replace package body fc_engine as
         add_msg(c, 'text', interpolate(str(l_node, 'prompt'), l_v));
       when 'menu' then
         if str(l_node, 'prompt') is not null then add_msg(c, 'text', interpolate(str(l_node, 'prompt'), l_v)); end if;
+      when 'understand' then
+        add_msg(c, 'text', interpolate(nvl(str(l_node, 'prompt'), 'Tell me what you need in a sentence or two.'), l_v));
       when 'agent' then
         if get_bool(obj(ag_get(c, l_cur), 'waiting'), 'md') then
           add_md(c, str(obj(ag_get(c, l_cur), 'waiting'), 'prompt'));
@@ -6313,6 +6567,7 @@ create or replace package body fc_engine as
       c.state.put('bulk', json_object_t());
       c.state.put('menus', json_object_t());
       c.state.put('agent', json_object_t());
+      c.state.put('understand', json_object_t());
       fc_data.set_verified(null);
       seed_context(c);
       add_msg(c, 'text', 'Okay, let''s start over.');
@@ -6424,6 +6679,9 @@ create or replace package body fc_engine as
 
     elsif l_type = 'menu' then
       handle_menu(c, l_node, l_in);
+
+    elsif l_type = 'understand' then
+      handle_understand(c, l_node, l_in);
 
     elsif l_type = 'agent' then
       handle_agent(c, l_node, l_in);
