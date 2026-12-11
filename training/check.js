@@ -7,10 +7,12 @@
 // For each lab, labs/Lnn/check.json says what the flow must contain ("requires") and runs short scripted
 // conversations through the real FlowChat engine ("scenarios"), with test doubles for connectors, lookup
 // lists, data sources, REST calls and AI models ("mocks"). Nothing is sent anywhere.
+// Chat steps replay mocks.chat[stepId] (the same steps as Test › Mocks) and read the designer's sample documents.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const FC = require('../widget/flowchat-engine.js');
+const SAMPLE_KNOWLEDGE = require('../designer/sample-knowledge.js');
 
 const LABS = path.join(__dirname, 'labs');
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -127,6 +129,7 @@ function buildEngine(flow, mocks) {
   });
   const dataSources = {};
   const srcIds = new Set(flow.nodes.filter((n) => n.source).map((n) => n.source));
+  flow.nodes.filter((n) => n.type === 'chat').forEach((n) => (n.data || []).forEach((d) => { if (d && d.source) srcIds.add(d.source); }));
   srcIds.forEach((id) => {
     const d = (mocks.sources || {})[id] || DEFAULT_SOURCES[id];
     if (!d) return;
@@ -135,8 +138,19 @@ function buildEngine(flow, mocks) {
   const cursor = {};
   const aiProviders = {}, aiTools = {}, aiSkills = {};
   flow.nodes.filter((n) => n.provider).forEach((n) => {
-    aiProviders[n.provider] = (req) => {
+    // internal: chat steps with data sources only use providers marked internal (data stays in the database)
+    aiProviders[n.provider] = { toolMode: 'native', internal: true, call: (req) => {
       const node = flow.nodes.find((x) => x.id === req.nodeId);
+      if (req.purpose === 'chatSummary') return { content: (mocks.chatSummary || 'A summary of the chat.') };
+      if (node && node.type === 'chat') {
+        const chats = mocks.chat || {};
+        const steps = chats[node.id] || chats[Object.keys(chats)[0]] || [];
+        const st = steps[cursor[node.id] = cursor[node.id] || 0];
+        cursor[node.id]++;
+        if (!st) return { content: '(The test script ended.)' };
+        if (st.tool) return { content: st.say || null, tool_calls: [{ id: 'c' + cursor[node.id], type: 'function', function: { name: st.tool, arguments: JSON.stringify(st.args || {}) } }] };
+        return { content: String(st.reply || '') };
+      }
       if (node && node.type === 'understand') return { content: JSON.stringify((mocks.understand || {})[node.id] || {}) };
       const steps = (mocks.agent || {})[req.nodeId] || [];
       if (req.messages.length <= 2) cursor[req.nodeId] = 0;
@@ -145,7 +159,7 @@ function buildEngine(flow, mocks) {
       if (!st) return { content: null, tool_calls: [{ id: 'end', type: 'function', function: { name: 'give_up', arguments: '{"reason":"the test script ended"}' } }] };
       if (st.tool) return { content: st.say || null, tool_calls: [{ id: 'c' + cursor[req.nodeId], type: 'function', function: { name: st.tool, arguments: JSON.stringify(st.args || {}) } }] };
       return { content: String(st.reply || '') };
-    };
+    } };
     (n.tools || []).forEach((t) => {
       const m = (mocks.tools || {})[t] || {};
       aiTools[t] = { description: m.description || t, type: 'connector', target: 'tool:' + t, write: !!m.write, card: m.card || null };
@@ -156,6 +170,7 @@ function buildEngine(flow, mocks) {
   const sent = { emails: [], posts: [], rest: [], workflows: [] };
   const eng = FC.createEngine({
     flows: [flow], connectors, lovs, dataSources, aiProviders, aiTools, aiSkills, appUser: mocks.appUser || 'TRAINEE',
+    knowledge: flow.nodes.some((n) => n.type === 'chat') ? FC.createMemoryKnowledge(SAMPLE_KNOWLEDGE) : undefined,
     sendEmail: (m) => { sent.emails.push(m); return { ok: true }; },
     postToTeams: (m) => { sent.posts.push(m); return { ok: true }; },
     rest: (req) => { sent.rest.push(req); const r = (mocks.rest || {})[req.nodeId] || { status: 200, body: {} }; return { status: r.status || 200, body: r.body === undefined ? null : r.body }; },
@@ -170,7 +185,10 @@ async function runScenario(flow, mocks, sc) {
   const { eng, sent } = buildEngine(flow, merged);
   const log = [];
   let t = await eng.start(flow.flowId, sc.context || {});
-  const collect = (turn) => turn.messages.forEach((m) => log.push(m.text || (m.items ? m.items.map((x) => x.label + ': ' + x.display).join(' · ') : '') || ''));
+  const collect = (turn) => turn.messages.forEach((m) => {
+    log.push(m.text || (m.items ? m.items.map((x) => x.label + ': ' + x.display).join(' · ') : '') || '');
+    (m.citations || []).forEach((c) => log.push('[source] ' + [c.title, c.heading].filter(Boolean).join(' > ')));
+  });
   collect(t);
   for (const step of sc.steps || []) {
     let payload;
@@ -180,6 +198,7 @@ async function runScenario(flow, mocks, sc) {
       const it = items[step.pick - 1];
       payload = it ? { pick: it.token } : { value: String(step.pick) };
     } else if ('file' in step) payload = { file: step.file };
+    else if ('attach' in step) payload = { command: 'upload', file: step.attach };
     else payload = Object.assign({}, step);
     if (t.status !== 'in_progress') return { ok: false, msg: 'The conversation already ended (' + t.status + ') before the step ' + JSON.stringify(step) + '.', log };
     t = await eng.input(t.sessionId, payload);

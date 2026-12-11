@@ -32,6 +32,7 @@ The essentials on one page. Print it (Ctrl+P): navigation and buttons are left o
 | Bulk update | `bulkUpdate` | `source`, `criteria`, `set`, `maxRows` | done, none, tooMany, cancelled |
 | Understand | `understand` | `provider`, `prompt`, `fields`, `hint`, `slot`, `confirm` | next |
 | Agent | `agent` | `provider`, `goal`, `instructions`, `outputs`, `tools`, `skills`, `exits`, `limits` | next, each exit, onError |
+| Chat | `chat` | `provider`, `persona`, `instructions`, `intro`, `suggestions`, `data`, `knowledge`, `exits`, `endWords`, `transcriptSlot`, `limits` | next (Done), each exit, onError |
 
 ## Input kinds
 

@@ -10,27 +10,50 @@ How to run the course in two days, what to demo, where people get stuck, and ans
 ## Before the course
 
 - [ ] Send [Setup](setup.md) a week ahead. Ask everyone to run `node training/check.js L01` and reply with the result.
-- [ ] Run `node training/check.js --all` against the FlowChat version you'll teach. All 12 solutions must pass. If a FlowChat upgrade changes behaviour, fix the lab in `training/labs/Lnn/` and rebuild the pages with `node training/build.js`.
+- [ ] Run `node training/check.js --all` against the FlowChat version you'll teach. All 13 solutions must pass. If a FlowChat upgrade changes behaviour, fix the lab in `training/labs/Lnn/` and rebuild the pages with `node training/build.js`.
 - [ ] Optional APEX parts: prepare one shared workspace with [APEX setup](apex-setup.md). Create one APEX user per student, and give the Admin authorization to instructors only (or to everyone, if you teach the Admin tab).
 - [ ] Prepare a projector browser with the designer, this course and a terminal.
 
 ## Two-day timetable
 
-| Time | Day 1 | Day 2 |
-|---|---|---|
-| 09:00 | Welcome, what FlowChat is, live demo (20 min) | Recap quiz on Modules 1–2 (15 min) |
-| 09:30 | Module 1 concepts (30 min) | Module 3 concepts + Understand demo (30 min) |
-| 10:00 | **L1** (30 min) | **L8** (40 min) |
-| 10:30 | Break | Break |
-| 10:45 | **L2** (45 min) | **L9** (60 min) |
-| 11:30 | **L3** (45 min) | Module 4 concepts (40 min) |
-| 12:15 | Lunch | Lunch |
-| 13:00 | Module 2 concepts (40 min) | **L10** (60 min) |
-| 13:45 | **L4** (60 min) | **L11** (45 min) |
-| 14:45 | Break | Break |
-| 15:00 | **L5** (60 min) | **L12 capstone** (90 min, including peer review) |
-| 16:00 | **L6** (45 min); L7 as homework or for fast finishers | |
-| 16:45 | Wrap-up: questions, module quizzes | Course quiz, feedback, next steps (15 min) |
+### Day 1
+
+| Time | Session |
+|---|---|
+| 09:00 | Welcome, what FlowChat is, live demo (20 min) |
+| 09:30 | Module 1 concepts (30 min) |
+| 10:00 | **L1** (30 min) |
+| 10:30 | Break |
+| 10:45 | **L2** (45 min) |
+| 11:30 | **L3** (45 min) |
+| 12:15 | Lunch |
+| 13:00 | Module 2 concepts (40 min) |
+| 13:45 | **L4** (60 min) |
+| 14:45 | Break |
+| 15:00 | **L5** (60 min) |
+| 16:00 | **L6** (45 min); L7 as homework or for fast finishers |
+| 16:45 | Wrap-up: questions, module quizzes |
+
+### Day 2
+
+Day 2 is full. Keep the breaks and lunch short and start each lab on time.
+
+| Time | Session |
+|---|---|
+| 09:00 | Recap quiz on Modules 1–2 (15 min) |
+| 09:15 | Module 3 concepts + Understand and Chat demos (40 min) |
+| 09:55 | **L8** (40 min) |
+| 10:35 | Break (10 min) |
+| 10:45 | **L9** (60 min) |
+| 11:45 | **L13** Chat with data and documents (60 min) |
+| 12:45 | Lunch (40 min) |
+| 13:25 | Module 4 concepts (40 min) |
+| 14:05 | **L10** (60 min) |
+| 15:05 | Break (10 min) |
+| 15:15 | **L12 capstone** (90 min, including peer review) |
+| 16:45 | Course quiz, feedback, next steps (15 min) |
+
+**L11** (Activity, 45 min) is now homework, or for fast finishers during L10 and L12. It needs only the simulated database, so it works well on its own. If the group cares more about operations than about AI, swap them: do L11 at 11:45 and give L13 as homework.
 
 Self-paced learners take 4 to 5 days. Suggest one module per day plus a day for L12.
 
@@ -45,7 +68,7 @@ Message: *one definition gives you a chat with real form behaviour*.
 
 **Module 2 demo (5 minutes).** Open **Samples › Update application**. Show the Data tab's `loan_apps` source (searchable, updatable, mask), then find Jane's two applications in Test.
 
-**Module 3 demo (10 minutes).** Open the L8 solution. Show the Understand reply mock filling three questions, then a reply with `"days": 40` being refused. If you have a provider, repeat in APEX with a real sentence.
+**Module 3 demo (15 minutes).** Open the L8 solution. Show the Understand reply mock filling three questions, then a reply with `"days": 40` being refused. Then open **Samples › Expenses assistant (chat demo)** and run its three suggested questions in Test: totals from a data source, a policy answer with a source chip, and a claim handed over to the form with three questions skipped. If you have a provider, repeat both in APEX with real sentences.
 
 **Module 4 demo (10 minutes).** In `tests/apex-designer-db-test.html`, open `loan_application` and the Activity tab: tiles, *Where people stop*, *Show on canvas*, then a failed transcript.
 
@@ -127,7 +150,7 @@ end;
 
 ## Assessment
 
-- **Completion:** all 12 labs pass the checker. Students can show the output of `node training/check.js L12 their-file.json`.
+- **Completion:** all 13 labs pass the checker. Students can show the output of `node training/check.js L12 their-file.json`.
 - **Knowledge:** a course quiz score of 16 out of 20 or better.
 - **Practice:** L12 peer review completed, with at least one improvement made from the feedback.
 

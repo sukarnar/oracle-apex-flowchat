@@ -1,0 +1,334 @@
+{
+  "title": "Chat with your data and documents",
+  "mocks": {
+    "appUser": "JANE",
+    "chatSummary": "The user asked about totals and the meal allowance, then started a claim.",
+    "connectors": {
+      "save_expense_claim": {
+        "ok": true,
+        "slots": {
+          "reference": "EXP-26-0127"
+        },
+        "message": "Claim EXP-26-0127 is submitted."
+      }
+    },
+    "sources": {
+      "my_expenses": {
+        "fields": {
+          "reference": {
+            "searchable": true
+          },
+          "claim_date": {},
+          "category": {
+            "searchable": true,
+            "groupable": true
+          },
+          "merchant": {
+            "searchable": true
+          },
+          "amount": {
+            "aggregatable": true
+          },
+          "status": {
+            "searchable": true,
+            "groupable": true
+          }
+        },
+        "rows": [
+          {
+            "_key": 1,
+            "_version": 1,
+            "reference": "EXP-26-0101",
+            "claim_date": "2026-09-08",
+            "category": "TRAVEL",
+            "merchant": "City Rail",
+            "amount": 189.9,
+            "status": "PAID"
+          },
+          {
+            "_key": 2,
+            "_version": 1,
+            "reference": "EXP-26-0102",
+            "claim_date": "2026-09-09",
+            "category": "HOTEL",
+            "merchant": "Hotel Am Markt",
+            "amount": 262,
+            "status": "PAID"
+          },
+          {
+            "_key": 3,
+            "_version": 1,
+            "reference": "EXP-26-0103",
+            "claim_date": "2026-09-09",
+            "category": "MEALS",
+            "merchant": "Bistro Nord",
+            "amount": 38.2,
+            "status": "PAID"
+          },
+          {
+            "_key": 4,
+            "_version": 1,
+            "reference": "EXP-26-0117",
+            "claim_date": "2026-10-14",
+            "category": "MILEAGE",
+            "merchant": "Own car, 180 km",
+            "amount": 54,
+            "status": "APPROVED"
+          },
+          {
+            "_key": 5,
+            "_version": 1,
+            "reference": "EXP-26-0124",
+            "claim_date": "2026-11-03",
+            "category": "HOTEL",
+            "merchant": "Harbour Inn",
+            "amount": 150,
+            "status": "SUBMITTED"
+          },
+          {
+            "_key": 6,
+            "_version": 1,
+            "reference": "EXP-26-0125",
+            "claim_date": "2026-11-04",
+            "category": "MEALS",
+            "merchant": "Cafe Lumen",
+            "amount": 58.1,
+            "status": "SUBMITTED"
+          },
+          {
+            "_key": 7,
+            "_version": 1,
+            "reference": "EXP-26-0126",
+            "claim_date": "2026-11-04",
+            "category": "TRAVEL",
+            "merchant": "Blue Cab",
+            "amount": 96.5,
+            "status": "SUBMITTED"
+          }
+        ]
+      }
+    },
+    "chat": {
+      "chat": [
+        {
+          "tool": "summarise_my_expenses",
+          "args": {
+            "fn": "sum",
+            "measure": "amount",
+            "groupBy": "category"
+          }
+        },
+        {
+          "reply": "Here are your claims so far, by category (test script, from the sample rows):\n\n| Category | Total (EUR) |\n|---|---|\n| HOTEL | 412.00 |\n| TRAVEL | 286.40 |\n| MEALS | 96.30 |\n| MILEAGE | 54.00 |\n\nThat is 848.70 EUR in all. Ask about one category or a status for more detail."
+        },
+        {
+          "reply": "Meals during business travel are paid up to 40 EUR per day, and alcohol is never paid [S1]. Claim them within 30 days with a photo of the receipt."
+        },
+        {
+          "tool": "use_exit",
+          "args": {
+            "exit": "new_claim",
+            "fields": {
+              "category": "MEALS",
+              "amount": 38.5,
+              "merchant": "Luigi's"
+            },
+            "message": "Let's put that claim together. I've filled in what you told me."
+          }
+        }
+      ]
+    }
+  },
+  "requires": [
+    {
+      "type": "chat",
+      "provider": true,
+      "why": "Has a Chat step with a model provider"
+    },
+    {
+      "type": "chat",
+      "suggestions.length": 3,
+      "why": "It offers three suggested questions"
+    },
+    {
+      "type": "chat",
+      "data": [
+        "my_expenses",
+        "summarise"
+      ],
+      "why": "It can read my_expenses, including totals (summarise)"
+    },
+    {
+      "type": "chat",
+      "knowledge.collections": [
+        "sample_policies"
+      ],
+      "why": "It can read the sample_policies documents"
+    },
+    {
+      "type": "chat",
+      "knowledge.uploads.enabled": true,
+      "why": "People can attach files to ask about"
+    },
+    {
+      "type": "chat",
+      "exits.length": 2,
+      "why": "It has two exits: new_claim and talk_to_finance"
+    },
+    {
+      "type": "chat",
+      "transcriptSlot": true,
+      "why": "It saves a summary of the chat in a field"
+    },
+    {
+      "type": "chat",
+      "onError": true,
+      "why": "Its error port is connected"
+    },
+    {
+      "type": "ask",
+      "skipIfFilled": true,
+      "count": 4,
+      "why": "Category, amount, paid to and date are skipped when the chat filled them"
+    }
+  ],
+  "flowRequires": [],
+  "scenarios": [
+    {
+      "name": "the demo: totals, a cited policy answer, a receipt, then the claim form",
+      "steps": [
+        {
+          "say": "How much have I claimed per category?"
+        },
+        {
+          "say": "How much is paid for meals on a trip?"
+        },
+        {
+          "attach": {
+            "name": "luigis.txt",
+            "mimeType": "text/plain",
+            "data": "IyBSZWNlaXB0Ckx1aWdpJ3MgVHJhdHRvcmlhLCAyIHggbHVuY2ggbWVudSwgMzguNTAgRVVSLCBwYWlkIGJ5IGNhcmQu"
+          }
+        },
+        {
+          "say": "Claim a 38.50 EUR team lunch at Luigi's from yesterday"
+        },
+        {
+          "say": "2026-11-12"
+        },
+        {
+          "file": {
+            "name": "receipt.pdf",
+            "mimeType": "application/pdf",
+            "data": "JVBERi0xLjQgcmVjZWlwdA=="
+          }
+        },
+        {
+          "say": "confirm"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "slots": {
+          "category": "MEALS",
+          "amount": 38.5,
+          "merchant": "Luigi's",
+          "expense_date": "2026-11-12",
+          "chat_summary": "The user asked about totals and the meal allowance, then started a claim."
+        },
+        "text": [
+          "I can tell you about your expense claims",
+          "848.70",
+          "[source] Expenses policy",
+          "Claim EXP-26-0127 is submitted"
+        ]
+      },
+      "hint": "Chat is the start step; it reads my_expenses and sample_policies, and accepts files. Exit new_claim goes to ask_category, with fields category, amount, merchant, expense_date. Save the summary in chat_summary."
+    },
+    {
+      "name": "the claim exit fills what the chat knows, so only the date and receipt are asked",
+      "mocks": {
+        "chat": {
+          "chat": [
+            {
+              "tool": "use_exit",
+              "args": {
+                "exit": "new_claim",
+                "fields": {
+                  "category": "MEALS",
+                  "amount": 38.5,
+                  "merchant": "Luigi's"
+                },
+                "message": "Let's put that claim together. I've filled in what you told me."
+              }
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "say": "Claim a 38.50 EUR team lunch at Luigi's from yesterday"
+        }
+      ],
+      "expect": {
+        "status": "in_progress",
+        "await": "ask_date",
+        "slots": {
+          "category": "MEALS",
+          "amount": 38.5,
+          "merchant": "Luigi's",
+          "expense_date": null
+        }
+      },
+      "hint": "Tick \"Skip if already filled\" on Category, Amount, Paid to and Date. The exit field names must match the question fields."
+    },
+    {
+      "name": "the exit to Finance",
+      "mocks": {
+        "chat": {
+          "chat": [
+            {
+              "tool": "use_exit",
+              "args": {
+                "exit": "talk_to_finance",
+                "message": "I'll pass you to Finance."
+              }
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "say": "I want to dispute a rejected claim"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "two working days"
+        ]
+      },
+      "hint": "Exit name talk_to_finance → the End step handoff."
+    },
+    {
+      "name": "typing \"done\" ends the chat",
+      "mocks": {
+        "chat": {
+          "chat": []
+        }
+      },
+      "steps": [
+        {
+          "say": "done"
+        }
+      ],
+      "expect": {
+        "status": "completed",
+        "text": [
+          "Thanks for chatting"
+        ]
+      },
+      "hint": "Add done to End words, and connect \"When the user taps Done, go to\" to thanks."
+    }
+  ]
+}

@@ -16,7 +16,7 @@ flows/      loan_application.json    sample "create" flow (collect answers, subm
             trip_booking.json        sample: new trip, change a saved one, or cancel one; contacts and destinations (Repeat), export/clearance questions, save, approval workflow
             flow.schema.json         JSON Schema for flow definitions
 designer/   index.html               visual flow designer (no dependencies)
-training/   index.html               developer course: 4 modules, 12 labs (start/solution/check flows), quiz, quick reference
+training/   index.html               developer course: 4 modules, 13 labs (start/solution/check flows), quiz, quick reference
             check.js                 lab checker: node training/check.js L05 my_flow.json  (--all checks every solution)
             build.js                 rebuilds the pages from training/content/**/*.md
 apex/       region_type_plugin_com_flowchat_designer.sql  APEX region plugin "FlowChat Designer" (import in App Builder)

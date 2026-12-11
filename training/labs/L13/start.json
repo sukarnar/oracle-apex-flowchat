@@ -1,0 +1,187 @@
+{
+  "flowId": "expense_assistant",
+  "version": 1,
+  "name": "Expenses assistant",
+  "start": "chat",
+  "piiSlots": [],
+  "bindings": {},
+  "nodes": [
+    {
+      "id": "chat",
+      "type": "chat",
+      "provider": "corp_llm",
+      "label": "Expenses assistant",
+      "next": "thanks",
+      "ui": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "ask_category",
+      "type": "ask",
+      "slot": "category",
+      "label": "Category",
+      "prompt": "What kind of expense is it?",
+      "input": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "MEALS",
+            "label": "Meals"
+          },
+          {
+            "value": "TRAVEL",
+            "label": "Travel (train, flight, taxi)"
+          },
+          {
+            "value": "HOTEL",
+            "label": "Hotel"
+          },
+          {
+            "value": "MILEAGE",
+            "label": "Mileage (private car)"
+          },
+          {
+            "value": "OTHER",
+            "label": "Other"
+          }
+        ]
+      },
+      "next": "ask_amount",
+      "ui": {
+        "x": -320,
+        "y": 200
+      }
+    },
+    {
+      "id": "ask_amount",
+      "type": "ask",
+      "slot": "amount",
+      "label": "Amount",
+      "prompt": "How much was it, in EUR?",
+      "input": {
+        "kind": "number",
+        "prefix": "€",
+        "min": 0.01,
+        "max": 5000
+      },
+      "next": "ask_merchant",
+      "ui": {
+        "x": -320,
+        "y": 320
+      }
+    },
+    {
+      "id": "ask_merchant",
+      "type": "ask",
+      "slot": "merchant",
+      "label": "Paid to",
+      "prompt": "Who did you pay (shop, restaurant, company)?",
+      "input": {
+        "kind": "text",
+        "minLength": 2,
+        "maxLength": 100
+      },
+      "next": "ask_date",
+      "ui": {
+        "x": -320,
+        "y": 440
+      }
+    },
+    {
+      "id": "ask_date",
+      "type": "ask",
+      "slot": "expense_date",
+      "label": "Date",
+      "prompt": "On which day?",
+      "input": {
+        "kind": "date",
+        "maxDate": "today"
+      },
+      "next": "ask_receipt",
+      "ui": {
+        "x": -320,
+        "y": 560
+      }
+    },
+    {
+      "id": "ask_receipt",
+      "type": "ask",
+      "slot": "receipt",
+      "label": "Receipt",
+      "prompt": "Please attach a photo or PDF of the receipt.",
+      "input": {
+        "kind": "file",
+        "accept": [
+          ".pdf",
+          "image/*"
+        ],
+        "maxSizeKb": 5120
+      },
+      "next": "review",
+      "ui": {
+        "x": -320,
+        "y": 680
+      }
+    },
+    {
+      "id": "review",
+      "type": "summary",
+      "text": "Here's your claim. Please check it:",
+      "confirmLabel": "Submit claim",
+      "next": "save",
+      "ui": {
+        "x": -320,
+        "y": 800
+      }
+    },
+    {
+      "id": "save",
+      "type": "submit",
+      "connector": "save_expense_claim",
+      "onSuccess": "saved",
+      "onError": "review",
+      "ui": {
+        "x": -320,
+        "y": 920
+      }
+    },
+    {
+      "id": "saved",
+      "type": "end",
+      "text": "Thanks! Ask me about your claims any time to see where this one is.",
+      "ui": {
+        "x": -320,
+        "y": 1040
+      }
+    },
+    {
+      "id": "handoff",
+      "type": "end",
+      "text": "Finance will contact you within two working days.",
+      "ui": {
+        "x": -40,
+        "y": 200
+      }
+    },
+    {
+      "id": "thanks",
+      "type": "end",
+      "text": "Thanks for chatting. Have a good day!",
+      "ui": {
+        "x": 200,
+        "y": 200
+      }
+    },
+    {
+      "id": "fallback",
+      "type": "end",
+      "text": "Please email finance@example.com.",
+      "ui": {
+        "x": 440,
+        "y": 200
+      }
+    }
+  ]
+}
