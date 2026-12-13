@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Re-creates the FlowChat packages in dependency order WITHOUT touching tables or data.
 -- Use it after an upgrade or a compile fix:   sql user/pass@db @reinstall_packages.sql
 --   FC_DATA  <-  FC_ENGINE  <-  FC_DESIGNER, FC_CLIENT  <-  FC_TEAMS, FC_AUTOMATE, FC_CHANNEL (only if installed)

@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/knowledge.test.js
 // Chat step with documents: retrieval before each question, numbered sources, search_documents,
 // citations on answers, collection roles, the internal-provider rule and the keyword stand-in for FC_KB.

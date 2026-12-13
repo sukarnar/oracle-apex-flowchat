@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Chat demo: the expense_chat flow ("Expenses assistant (chat demo)"), the claims it answers from, the
 -- connector that saves a new claim, and the sample_policies document collection it cites.
 --   * FC_DEMO_EXPENSE_CLAIMS and the "my_expenses" TABLE data source (search, get, totals by category/status).

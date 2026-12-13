@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- Totals on data sources (Chat step: summarise_<source>). Adds two flags to FC_DATA_SOURCE_FIELDS:
 --   GROUPABLE     Y = totals may be split by this field's values

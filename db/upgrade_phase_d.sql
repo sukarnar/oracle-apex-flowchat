@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Upgrades an existing FlowChat install (phases 1 to C) with Phase D:
 --   * the Verify step (one-time code) for public pages
 --   * lookup lists (FC_LOVS): choice options loaded from the database

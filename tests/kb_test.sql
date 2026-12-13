@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Knowledge base check on a 23ai / 26ai database (after upgrade_phase_j.sql and 28_kb_onnx_setup.sql).
 -- Run as the FlowChat schema:  sql user/pass@db @tests/kb_test.sql
 -- Creates a collection KB_TEST with two small text documents, ingests them, retrieves, checks roles and

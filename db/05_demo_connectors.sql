@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- Demo target tables + connectors for the loan_application sample flow.
 -- Connector contract: function f(p_payload in clob) return clob

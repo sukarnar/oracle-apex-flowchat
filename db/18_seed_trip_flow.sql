@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Trip booking sample: tables, the itinerary number (FY26-1, FY26-2, ...), three connectors and
 -- the trip_booking flow. Safe to re-run: tables are created only if missing (Oracle 23ai or later),
 -- the package is replaced, connectors are merged, and each run publishes a new flow version.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Owner: Sukarna Chinchod
 // Talks to the FC_TEAMS endpoint the way Teams does (signed outgoing-webhook messages), so you can
 // test it before setting up Teams. Needs Node 18+.
 //

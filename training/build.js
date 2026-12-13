@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Owner: Sukarna Chinchod
 // Builds the FlowChat developer course: training/content/**/*.md -> training/**/*.html.
 // Run: node training/build.js
 // The Markdown dialect is small on purpose: headings, paragraphs, lists (nested by 2 spaces), "- [ ]" checkpoints,
@@ -149,6 +150,7 @@ function page(id, meta, body, toc) {
   const tocHtml = toc.length > 2 ? '<nav class="toc" aria-label="On this page"><div class="toc-h">On this page</div>' +
     toc.map(([a, t]) => '<a href="#' + a + '">' + t + '</a>').join('') + '</nav>' : '';
   return `<!doctype html>
+<!-- Owner: Sukarna Chinchod -->
 <html lang="en">
 <head>
 <meta charset="utf-8">

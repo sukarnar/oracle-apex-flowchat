@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Upgrades an existing FlowChat install with the Chat step:
 --   * FC_AI_PROVIDERS.IS_INTERNAL: only providers marked internal may be sent data-source records
 --   * FC_ENGINE (the chat node: handle_chat) and FC_DESIGNER (lists and saves the Internal flag)

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Owner: Sukarna Chinchod
 // FlowChat lab checker.
 //   node training/check.js L05 my-flow.json   check your flow for lab L05 (exported with Export JSON)
 //   node training/check.js L05                check the lab's solution

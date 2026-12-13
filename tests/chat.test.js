@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/chat.test.js
 // The Chat node: an open conversation with a (scripted) model that answers from data sources, tools and
 // skills, until Done, an end word, an exit (fields checked like answers) or a limit.

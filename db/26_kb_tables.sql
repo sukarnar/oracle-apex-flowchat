@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- Knowledge base tables for the Chat step's documents (Oracle 23ai / 26ai: VECTOR type). Optional.
 --

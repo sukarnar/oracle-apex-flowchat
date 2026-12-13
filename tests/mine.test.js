@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/mine.test.js
 // Find record with byRowFilter: no criteria; the data source's row filter (owner = :APP_USER) picks the rows.
 const assert = require('assert');

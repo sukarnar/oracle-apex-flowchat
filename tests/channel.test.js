@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/channel.test.js
 // The "Post to Teams" node (type "teams") and the channel poster in tools/flowchat-cards.js: the
 // reference for FC_CHANNEL (db/25_fc_channel.sql) and run_teams in FC_ENGINE.

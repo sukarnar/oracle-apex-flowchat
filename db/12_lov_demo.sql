@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- Lookup list demo: FC_DEMO_BRANCHES and the lists "countries" and "branches"
 -- used by the loan_application sample (country, then a branch in that country). Safe to re-run.

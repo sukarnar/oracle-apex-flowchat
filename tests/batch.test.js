@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/batch.test.js
 // Batch mode (FlowChatEngine.runBatch, the reference for FC_CLIENT.RUN): every answer given up front.
 const assert = require('assert');

@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/verify.test.js
 const assert = require('assert');
 const FC = require('../widget/flowchat-engine.js');

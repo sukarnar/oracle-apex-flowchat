@@ -1,5 +1,7 @@
 # FlowChat: conversational forms driven by a flow definition (Phase 1)
 
+**Owner:** Sukarna Chinchod
+
 **Author:** Sukarna Chinchod
 
 A chat widget you can drop into any page. It asks the questions defined in a flow, validates every

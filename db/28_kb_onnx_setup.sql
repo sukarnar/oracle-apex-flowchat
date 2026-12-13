@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- One-time setup of the embedding model for the knowledge base (a guide for the DBA). Run the steps that
 -- apply to you, as the FlowChat parsing schema unless a step says otherwise.

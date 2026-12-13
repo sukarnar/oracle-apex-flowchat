@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/note.test.js
 // Information notes: a question's "note" goes out with the turn while that question is open.
 const assert = require('assert');

@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Power Automate + Teams Adaptive Cards for FlowChat (Node). The reference for FC_AUTOMATE in
 // db/23_fc_automate.sql, tested in tests/cards.test.js.
 //
