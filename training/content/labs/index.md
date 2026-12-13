@@ -21,6 +21,7 @@ Every lab has a starting flow, a solution and an automated check in `training/la
 | [L10](L10.md) | Ready for production | Bindings, PII, publish, versions, package | 60 min | Designer + simulated database |
 | [L11](L11.md) | Read Activity, fix the drop-off | Improve the loan application from real statistics | 45 min | Simulated database |
 | [L12](L12.md) | Capstone | Business trip pre-approval from a specification | 90 min | Designer |
+| [L13](L13.md) | Chat with data and documents (Module 3) | Expenses assistant: totals, cited policy answers, uploads, hand-over to a form | 60 min | Designer (model optional) |
 
 ## Running the checker
 

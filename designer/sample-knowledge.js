@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // A small built-in document collection, "sample_policies", for the designer's Test tab, the Knowledge tab
 // outside APEX, the Policy chat sample and the tests. Fictional policies of a fictional company.
 (function (global) {

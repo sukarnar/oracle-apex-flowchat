@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Upgrades an existing FlowChat install (phases 1 to D) with Phase E:
 --   * version pinning (<flow-chat version="3">), resume after a page reload
 --   * debug logging (FC_EVENTS rows with direction DBG) and PII masking in FC_EVENTS

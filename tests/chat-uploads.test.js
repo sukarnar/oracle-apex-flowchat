@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/chat-uploads.test.js
 // Chat step, phase 3: files attached in the chat (limits, read at once, searched and cited, the
 // scanned-PDF message, removed on restart), totals over data sources (summarise_, row filters,

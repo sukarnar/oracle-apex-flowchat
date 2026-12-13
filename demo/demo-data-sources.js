@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 /*
  * In-memory stand-in for the "loan_apps" TABLE data source defined in db/07_data_sources.sql.
  * Works in the browser (window.FlowChatDemoData) and in Node (module.exports).

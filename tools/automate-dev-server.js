@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Owner: Sukarna Chinchod
 // A local stand-in for the FC_AUTOMATE endpoints (no database), for trying and testing clients such as
 // tools/windows-client/flowchat_client.py:
 //   POST /flowchat/automate/turn   {flowId, user, sessionId, reply}   header X-FlowChat-Key
@@ -32,7 +33,7 @@ function args(argv) {
     else if (a === '--flows') { o.flows = v.split(',').map((x) => x.trim()).filter(Boolean); i++; }
     else if (a === '--default') { o.def = v; i++; }
     else if (a === '--map') { o.map.push(v); i++; }
-    else if (a === '--help' || a === '-h') { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 18).join('\n')); process.exit(0); }
+    else if (a === '--help' || a === '-h') { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(2, 19).join('\n')); process.exit(0); }
     else { console.error('unknown option ' + a); process.exit(2); }
   }
   return o;

@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- FlowChat installer. Run as the APEX application's parsing schema, from this folder:
 --   sql user/pass@db @install.sql            (SQLcl, or SQL*Plus, or SQL Workshop > SQL Scripts in this order)
 -- Prerequisite (run once as ADMIN/SYS):  grant execute on sys.dbms_crypto to <schema>;

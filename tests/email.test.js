@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/email.test.js
 // The Email node: builds a message from templates over the answers and sends it through a
 // connector, or through options.sendEmail when the node names no connector.

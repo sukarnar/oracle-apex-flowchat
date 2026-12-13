@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Microsoft Teams outgoing webhooks for FlowChat (Node). The reference for FC_TEAMS in
 // db/20_fc_teams.sql, tested in tests/teams.test.js, and used by tools/teams-send.js.
 //

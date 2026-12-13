@@ -21,7 +21,7 @@ This course takes an APEX or PL/SQL developer from their first flow to running f
 |---|---|---|---|
 | [1. Foundations](modules/m1-foundations.md) | How a flow runs, the designer, steps, input types, checks, branches | [L1](labs/L01.md) · [L2](labs/L02.md) · [L3](labs/L03.md) | ½ day |
 | [2. Data and integration](modules/m2-data.md) | Connectors, lookup lists, search and update, REST, line items and files | [L4](labs/L04.md) · [L5](labs/L05.md) · [L6](labs/L06.md) · [L7](labs/L07.md) | ½ day |
-| [3. AI steps](modules/m3-ai.md) | Model providers, Understand, Agent, tools, skills, guardrails | [L8](labs/L08.md) · [L9](labs/L09.md) | ½ day |
+| [3. AI steps](modules/m3-ai.md) | Model providers, Understand, Agent, Chat with data and documents, tools, skills, guardrails | [L8](labs/L08.md) · [L9](labs/L09.md) · [L13](labs/L13.md) | ½ day |
 | [4. Operations](modules/m4-operations.md) | Publishing, versions, packages, Activity, history, retention, debugging | [L10](labs/L10.md) · [L11](labs/L11.md) · [L12 capstone](labs/L12.md) | ½ day |
 
 The course takes about two days with an instructor, or four to five days if you work through it on your own.

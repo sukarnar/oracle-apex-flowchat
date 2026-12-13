@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 /*
  * In-browser stand-ins for the PL/SQL connectors in db/04_demo_connectors.sql.
  * Same contract: receive { slots, value, slot, nodeId, context }, return a plain object.

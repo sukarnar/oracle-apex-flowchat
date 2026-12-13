@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- FlowChat repository + runtime tables
 -- Requires Oracle Database 19c+ (JSON PL/SQL object types, IS JSON constraints)

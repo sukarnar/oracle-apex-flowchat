@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/set.test.js
 // The Set node (initialise / copy values) and context variables ({{context.x}}, declared "context" list).
 const assert = require('assert');

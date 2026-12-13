@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- REST call node registry. Safe to re-run: an existing table and its rows are kept.
 --
 --   FC_REST_ENDPOINTS : the REST APIs a flow's REST call node may call. A flow names only the

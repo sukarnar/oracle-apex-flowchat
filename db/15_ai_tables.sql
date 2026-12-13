@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Agent node registries. Safe to re-run: existing tables and rows are kept.
 --
 --   FC_AI_PROVIDERS : the models an Agent node may call (any OpenAI-style chat completions API:

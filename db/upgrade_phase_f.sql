@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Upgrades an existing FlowChat install with the Agent node (Phase F):
 --   * FC_AI_PROVIDERS, FC_AI_TOOLS, FC_AI_SKILLS
 --   * FC_ENGINE (agent loop) and FC_DESIGNER (lists providers, tools and skills for the designer)

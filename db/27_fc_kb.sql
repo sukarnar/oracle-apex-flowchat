@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- FC_KB: the knowledge base behind the Chat step's documents (Oracle 23ai / 26ai). Optional.
 --

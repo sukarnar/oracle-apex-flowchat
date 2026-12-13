@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- REST endpoint for Microsoft Teams outgoing webhooks (FC_TEAMS, 20_fc_teams.sql). Optional.
 --   POST {schema-alias}/flowchat/teams/:webhook      (the "Callback URL" you give Teams)

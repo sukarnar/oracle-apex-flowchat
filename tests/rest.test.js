@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/rest.test.js
 // The REST call node: calls a registered endpoint, maps the JSON response into slots and routes on
 // the status (2xx -> next, 404 -> onNotFound, else onError).

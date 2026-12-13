@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Adds the knowledge base for the Chat step's documents (Oracle 23ai / 26ai):
 --   * FC_KB_SETTINGS, FC_KB_COLLECTIONS, FC_KB_DOCUMENTS, FC_KB_CHUNKS (26_kb_tables.sql)
 --   * package FC_KB and the FC_KB_INGEST job (27_fc_kb.sql)

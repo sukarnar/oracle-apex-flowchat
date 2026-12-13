@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 /*!
  * FlowChat reference engine (JavaScript).
  *

@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Upgrades an existing FlowChat install with the REST call node:
 --   * FC_REST_ENDPOINTS (the APIs a REST call node may call)
 --   * FC_ENGINE (the "rest" node) and FC_DESIGNER (lists the endpoints for the designer)

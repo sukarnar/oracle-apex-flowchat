@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 create or replace package fc_engine authid definer as
   ------------------------------------------------------------------------------
   -- FlowChat execution engine (server-authoritative).

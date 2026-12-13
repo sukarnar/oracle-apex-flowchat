@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- Lookup lists (FC_LOVS): server-side option lists for choice answers. Safe to re-run.
 -- A flow refers to a list by id only ("optionsFrom": "countries"); the SQL lives here.

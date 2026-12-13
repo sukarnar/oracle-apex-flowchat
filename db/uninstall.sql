@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Removes all FlowChat objects (including demo data). Irreversible.
 begin ords.delete_module(p_module_name => 'flowchat'); exception when others then null; end;
 /

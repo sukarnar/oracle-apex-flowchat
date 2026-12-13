@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Chat step, phase 3: uploads in the chat, totals over data sources, chat figures in Activity.
 --   * FC_DATA_SOURCE_FIELDS.GROUPABLE / AGGREGATABLE (02d_data_totals.sql) and FC_DATA.SUMMARISE_ROWS
 --   * FC_KB.UPLOAD_JSON / REMOVE_UPLOADS (files attached in a chat, read at once, kept for that conversation only)

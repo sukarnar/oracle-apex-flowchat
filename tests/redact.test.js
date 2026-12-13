@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/redact.test.js
 // Hidden answers ("redact"): the turn says how to hide the input, the chat shows masks, logs mask too.
 const assert = require('assert');

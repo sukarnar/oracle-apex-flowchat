@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/appuser.test.js
 // The built-in {{app_user}} placeholder: the signed-in user, set by the server (options.appUser).
 const assert = require('assert');

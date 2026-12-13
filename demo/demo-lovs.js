@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 /*
  * In-browser stand-ins for the lookup lists in db/12_lovs.sql (FC_LOVS).
  * Same contract as the engine's options.lovs: fn({lov, params, context, verified}) -> [{value, label}].

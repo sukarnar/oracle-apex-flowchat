@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Chat step phase 3 check (after upgrade_phase_k.sql; the upload part also needs 28_kb_onnx_setup.sql).
 -- Run as the FlowChat schema:  sql user/pass@db @tests/chat_phase3_test.sql
 -- Totals: makes a table FC_T3_LOANS and a data source t3_loans with a row filter, checks FC_DATA.SUMMARISE_ROWS

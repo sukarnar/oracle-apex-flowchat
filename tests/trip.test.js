@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/trip.test.js
 // The trip_booking sample flow, end to end, with mock connectors.
 const assert = require('assert');

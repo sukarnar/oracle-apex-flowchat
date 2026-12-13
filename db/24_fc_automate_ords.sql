@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 --------------------------------------------------------------------------------
 -- REST endpoint for Power Automate (FC_AUTOMATE, 23_fc_automate.sql). Optional.
 --   POST {schema-alias}/flowchat/automate/turn

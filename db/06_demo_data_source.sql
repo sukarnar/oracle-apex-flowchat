@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- Demo configuration: exposes FC_DEMO_LOAN_APPS as the "loan_apps" TABLE data source (used by update_application).
 --------------------------------------------------------------------------------
 -- Demo: make FC_DEMO_LOAN_APPS updatable through a TABLE data source.

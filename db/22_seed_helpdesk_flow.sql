@@ -1,3 +1,4 @@
+-- Owner: Sukarna Chinchod
 -- IT help desk sample (the Teams sample): table IT_TICKETS, three connectors, a lookup list and the
 -- it_helpdesk flow. It suits a Teams channel: short questions, numbered choices, no personal data,
 -- and fast connectors (Teams waits 5 seconds for each answer). It runs on APEX pages too.

@@ -1,3 +1,4 @@
+// Owner: Sukarna Chinchod
 // Run: node tests/understand.test.js
 // The Understand node: one open answer fills several questions through a (mock) model; every value is
 // parsed and checked like a typed answer, filled questions are skipped, the rest are asked.
