@@ -436,6 +436,71 @@ create or replace package body fc_engine as
   end undo_to;
 
   ------------------------------------------------------------------------------
+  -- APEX application items
+  ------------------------------------------------------------------------------
+  function app_items (p_spec in varchar2 default '*') return clob is
+    -- names that look like secrets are left out of "*" (they can still be named on their own)
+    c_secret_names constant varchar2(200) := '(SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_?KEY|CREDENTIAL|PRIVATE)';
+    l_out   json_object_t := json_object_t();
+    l_spec  varchar2(4000) := upper(replace(replace(p_spec, ' '), chr(10)));
+    l_app   number := apex_application.g_flow_id;
+    l_page  number := apex_application.g_flow_step_id;
+    l_list  apex_t_varchar2;
+    l_skip  varchar2(4000) := ',';
+    l_all   boolean := false;
+    l_name  varchar2(255);
+    l_val   varchar2(32767);
+
+    procedure add_item (p_name in varchar2, p_auto in boolean) is
+    begin
+      if instr(l_skip, ',' || p_name || ',') > 0 then return; end if;
+      if p_auto and regexp_like(p_name, c_secret_names) then return; end if;
+      begin
+        l_val := apex_util.get_session_state(p_name);
+      exception when others then
+        l_val := null;
+      end;
+      if l_val is null then
+        l_out.put_null(lower(p_name));
+      else
+        l_out.put(lower(p_name), l_val);
+      end if;
+    end add_item;
+  begin
+    if l_spec is null or l_spec in ('NONE', '-') or l_app is null then
+      return to_clob('{}');
+    end if;
+    -- the APEX built-ins, always
+    l_out.put('app_id', to_char(l_app));
+    l_out.put('app_page_id', to_char(l_page));
+    l_out.put('app_session', v('APP_SESSION'));
+    l_out.put('browser_language', v('BROWSER_LANGUAGE'));
+    l_list := apex_string.split(l_spec, ',');
+    for i in 1 .. l_list.count loop
+      if l_list(i) = '*' then
+        l_all := true;
+      elsif substr(l_list(i), 1, 1) = '-' then
+        l_skip := l_skip || substr(l_list(i), 2) || ',';
+      end if;
+    end loop;
+    if l_all then
+      for r in (select item_name
+                  from apex_application_items
+                 where application_id = l_app
+                 order by item_name) loop
+        add_item(upper(r.item_name), true);
+      end loop;
+    end if;
+    for i in 1 .. l_list.count loop
+      l_name := l_list(i);
+      if l_name <> '*' and substr(l_name, 1, 1) <> '-' and regexp_like(l_name, '^[A-Z][A-Z0-9_$#]{0,254}$') then
+        add_item(l_name, false);
+      end if;
+    end loop;
+    return l_out.to_clob;
+  end app_items;
+
+  ------------------------------------------------------------------------------
   -- connectors
   ------------------------------------------------------------------------------
   function payload (c in out nocopy t_ctx, p_node_id in varchar2,
@@ -449,6 +514,8 @@ create or replace package body fc_engine as
     -- The signed-in user, from the APEX session (not from the browser), for REST and PL/SQL connectors.
     l.put('appUser', app_user_name);
     if c.state.has('context') then l.put('context', c.state.get_object('context')); end if;
+    -- application items read on the server at the start: connectors can trust these, unlike "context"
+    if c.state.has('appItems') then l.put('appItems', c.state.get_object('appItems')); end if;
     if p_slot is not null then l.put('slot', p_slot); end if;
     if p_value is not null then l.put('value', p_value); end if;
     return l.to_clob;
@@ -7904,10 +7971,12 @@ create or replace package body fc_engine as
   -- public API
   ------------------------------------------------------------------------------
   function start_session (p_flow_id in varchar2, p_context in clob default null,
-                          p_version in number default null) return clob is
+                          p_version in number default null, p_app_items in clob default null) return clob is
     c         t_ctx;
     l_version number;
     l_ctx     json_object_t;
+    l_items   json_object_t;
+    l_keys    json_key_list;
     l_turn    clob;
     l_sid     varchar2(32);
     l_user    varchar2(255) := app_user_name;   -- a private function can't be called inside SQL
@@ -7941,6 +8010,16 @@ create or replace package body fc_engine as
     else
       l_ctx := json_object_t.parse(p_context);
     end if;
+    -- server-read application items win over page values of the same name
+    if p_app_items is not null and dbms_lob.getlength(p_app_items) > 2 then
+      l_items := json_object_t.parse(p_app_items);
+      l_keys := l_items.get_keys;
+      if l_keys is not null then
+        for i in 1 .. l_keys.count loop
+          l_ctx.put(l_keys(i), l_items.get(l_keys(i)));
+        end loop;
+      end if;
+    end if;
 
     c.state := json_object_t();
     c.state.put('flowId', p_flow_id);
@@ -7950,6 +8029,7 @@ create or replace package body fc_engine as
     c.state.put('editing', false);
     c.state.put_null('editingField');
     c.state.put('context', l_ctx);
+    if l_items is not null then c.state.put('appItems', l_items); end if;
     c.state.put('repeat', json_object_t());
     c.state.put('bulk', json_object_t());
     c.slots   := json_object_t();
@@ -8294,10 +8374,14 @@ create or replace package body fc_engine as
     return to_clob('{}');
   end session_slots;
 
-  procedure apex_start is
+  procedure apex_start (p_app_items in varchar2 default null) is
+    l_items clob;
   begin
     savepoint fc_turn;
-    http_out(start_session(apex_application.g_x01, apex_application.g_x02, to_num(apex_application.g_x03)));
+    if p_app_items is not null then
+      l_items := app_items(p_app_items);
+    end if;
+    http_out(start_session(apex_application.g_x01, apex_application.g_x02, to_num(apex_application.g_x03), l_items));
   exception when others then
     rollback to fc_turn;
     http_out(error_json);

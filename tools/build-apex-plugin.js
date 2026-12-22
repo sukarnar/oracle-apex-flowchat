@@ -154,7 +154,12 @@ const CHAT = {
       help: 'Floating: how the chat first appears. Button: only the chat button (the conversation starts when opened). Minimized: the bar with the first question. Open: the panel (on phones the button is shown instead). A conversation kept across reloads (Keep Conversation) comes back the way the user left it.',
       values: [['Button', 'launcher'], ['Minimized', 'peek'], ['Open', 'open']] },
     { seq: 15, prompt: 'Teaser', type: 'TEXT', def: '', req: false, translatable: true,
-      help: 'Floating: a short message shown beside the chat button after a few seconds, e.g. Need a hand with this form? Shown once per browser tab; leave empty for none.' }
+      help: 'Floating: a short message shown beside the chat button after a few seconds, e.g. Need a hand with this form? Shown once per browser tab; leave empty for none.' },
+    { seq: 16, prompt: 'Application Items', type: 'TEXT', def: '*', req: false,
+      help: 'Application items (Shared Components) read on the server when a conversation starts. The flow sees each as context.<name in lower case>, ' +
+            'e.g. {{context.g_dept_id}}, and connectors get them in appItems, which they can trust. * = every application item (names with SECRET, TOKEN, ' +
+            'PASSWORD, KEY or CREDENTIAL left out); a list such as G_DEPT_ID,G_ROLE; *,-G_INTERNAL leaves one out; NONE = none. ' +
+            'app_id, app_page_id, app_session and browser_language are always included. Empty = *.' }
   ],
   plsql: `
 -- FlowChat Chat region plugin. Needs FC_ENGINE (db/04_fc_engine.pkb) in the parsing schema.
@@ -268,7 +273,8 @@ begin
     l_want := run_version(l_flow, p_region.attribute_02);
     apex_application.g_x01 := l_flow;
     apex_application.g_x03 := to_char(l_want);   -- null: fc_engine reports that nothing is published
-    fc_engine.apex_start;
+    -- the application items are read here, in the APEX session, never taken from the browser
+    fc_engine.apex_start(p_app_items => nvl(trim(p_region.attribute_16), '*'));
     return l_result;
   end if;
 

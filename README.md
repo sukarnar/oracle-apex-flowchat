@@ -79,7 +79,7 @@ tests/      engine.test.js           node tests/engine.test.js
             mine.test.js             node tests/mine.test.js (Find record by row filter only)
             appuser.test.js          node tests/appuser.test.js (built-in {{app_user}})
             phase-e.test.js          node tests/phase-e.test.js (versions, debug, PII, resume, Repeat, Bulk update, files)
-            set.test.js              node tests/set.test.js (Set values node, context variables)
+            set.test.js              node tests/set.test.js (Set values node, context variables, application items)
             redact.test.js           node tests/redact.test.js (hidden answers: masked input, chat and logs)
             note.test.js             node tests/note.test.js (information notes on questions)
             repeat-edit.test.js      node tests/repeat-edit.test.js (Repeat: Edit an item already in the list)
@@ -381,6 +381,7 @@ Run `my_flow.sql`. Each run creates a new version. Sessions that have already st
    | **Position** | Floating: Bottom Right or Bottom Left |
    | **Start As** | Floating: Button, Minimized or Open |
    | **Teaser** | Floating: a short line beside the button, e.g. "Need a hand with this form?" (translatable) |
+   | **Application Items** | application items read on the server at start, as `context.<name>` and in connectors' `appItems`: `*` (default) = all, or `G_DEPT_ID,G_ROLE`, `*,-G_INTERNAL`, `NONE` |
 
 No `FC_START` / `FC_INPUT` processes are needed: the region has its own AJAX callback, and it is
 stricter than the processes. It starts only the flow (and version) set on the region, whatever the
@@ -489,7 +490,7 @@ reference is in `flows/flow.schema.json`, and `flows/loan_application.json` uses
   `function f(p_payload clob) return clob`. A validator returns `{valid,message}`, a lookup returns
   `{found,slots,message}`, and a submit returns `{ok,slots,message}`. Type `REST` POSTs the same
   payload to a URL. The payload is `{sessionId, flowId, nodeId, slots, context, appUser}` (plus
-  `slot` and `value` for validators and lookups). `appUser` is the signed-in user, set by the server
+  `slot` and `value` for validators and lookups), and `appItems` when the conversation captured APEX application items. `appUser` is the signed-in user, set by the server
   from the APEX session, so a connector can trust it; `context` comes from the page and can't be trusted.
 - **Context variables:** values the page passes at start (the `context` attribute,
   `context="dept:P10_DEPT,emp_id:P10_EMP_ID"`). Every one is readable as `{{context.dept}}` in messages,
@@ -498,6 +499,25 @@ reference is in `flows/flow.schema.json`, and `flows/loan_application.json` uses
   name also fills the field of the same name, so `{{dept}}` works and connectors get it in `slots`.
   (A context value also fills an asked or bound field of the same name, as before.) Context comes from
   the browser: show it and search with it, but never use it to decide what a user may see.
+- **Application items:** the chat region reads the APEX application items (Shared Components >
+  Application Items) on the server when a conversation starts, in the user's APEX session. Nothing
+  comes from the browser.
+  - Each one is a context value named after the item in lower case: `{{context.g_dept_id}}` in
+    messages and prompts, `{"slot": "context.g_role", ...}` in conditions, and in searches and Set
+    values. Declare the name under **Context variables** to fill the field of the same name too.
+  - `app_id`, `app_page_id`, `app_session` and `browser_language` are always added.
+  - They win over a page value of the same name, and connectors get them again in `appItems`, next
+    to `appUser`. Your PL/SQL can trust `appItems` (unlike `context`), for example to filter by
+    `appItems.g_dept_id`.
+  - The region's **Application Items** attribute says which: `*` (the default, also when empty) is
+    every application item, leaving out names with SECRET, TOKEN, PASSWORD, KEY or CREDENTIAL; a list
+    such as `G_DEPT_ID,G_ROLE`; `*,-G_INTERNAL` leaves one out; `NONE` turns it off.
+  - The values are read once, at the start; a later change to an item does not reach the running
+    conversation. They are kept in the conversation state and the event log, and go to the model in
+    AI steps, so mark sensitive ones as personal data (`piiSlots`).
+  - Your own `FC_START` process: `fc_engine.apex_start('*')` (or a list) does the same;
+    `fc_engine.app_items('*')` returns the JSON for other code, and `fc_engine.start_session` takes it
+    as `p_app_items`.
 - **Set values node:** initialises or copies values without asking anything, in order:
   ```json
   { "id": "init", "type": "set", "assign": [

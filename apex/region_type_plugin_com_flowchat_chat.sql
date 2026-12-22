@@ -145,7 +145,8 @@ wwv_flow_imp_shared.create_plugin(
 '    l_want := run_version(l_flow, p_region.attribute_02);',
 '    apex_application.g_x01 := l_flow;',
 '    apex_application.g_x03 := to_char(l_want);   -- null: fc_engine reports that nothing is published',
-'    fc_engine.apex_start;',
+'    -- the application items are read here, in the APEX session, never taken from the browser',
+'    fc_engine.apex_start(p_app_items => nvl(trim(p_region.attribute_16), ''*''));',
 '    return l_result;',
 '  end if;',
 '',
@@ -496,6 +497,19 @@ wwv_flow_imp_shared.create_plugin_attribute(
 ,p_is_required=>false
 ,p_is_translatable=>true
 ,p_help_text=>'Floating: a short message shown beside the chat button after a few seconds, e.g. Need a hand with this form? Shown once per browser tab; leave empty for none.'
+);
+wwv_flow_imp_shared.create_plugin_attribute(
+ p_id=>wwv_flow_imp.id(481516234300026)
+,p_plugin_id=>wwv_flow_imp.id(481516234300001)
+,p_attribute_scope=>'COMPONENT'
+,p_attribute_sequence=>16
+,p_display_sequence=>160
+,p_prompt=>'Application Items'
+,p_attribute_type=>'TEXT'
+,p_is_required=>false
+,p_default_value=>'*'
+,p_is_translatable=>false
+,p_help_text=>'Application items (Shared Components) read on the server when a conversation starts. The flow sees each as context.<name in lower case>, e.g. {{context.g_dept_id}}, and connectors get them in appItems, which they can trust. * = every application item (names with SECRET, TOKEN, PASSWORD, KEY or CREDENTIAL left out); a list such as G_DEPT_ID,G_ROLE; *,-G_INTERNAL leaves one out; NONE = none. app_id, app_page_id, app_session and browser_language are always included. Empty = *.'
 );
 end;
 /
