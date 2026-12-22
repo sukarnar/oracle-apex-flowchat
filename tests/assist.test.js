@@ -317,6 +317,59 @@ test('images: sent as content parts with the first request, read by the form rul
   assert.ok(/I attached an image of a form/.test(pack) && /\(The form is in the image I attached: leave-form\.png\.\)/.test(pack));
 });
 
+// ------------------------------------------------------------------ explain and review (read only)
+test('review: the model reads the flow with its Checklist results and reports findings; nothing is changed', async () => {
+  const flow = JSON.parse(JSON.stringify(VISIT));
+  flow.nodes[0].next = 'ask_visiter';   // a broken link for the Checklist
+  const before = JSON.stringify(flow);
+  const seen = [], progress = [];
+  const r = await A.reviewFlow({ kind: 'review', flow, catalog: { connectors: [{ id: 'register_visit' }], lovs: [] }, check, question: 'Ready for a public page?',
+    onProgress: (e) => progress.push(e.text),
+    callModel: scripted([
+      { tool: 'get_step_type', args: { type: 'verify' } },
+      { tool: 'add_step', args: { step: { id: 'x', type: 'end' } } },          // not available here
+      { tool: 'report', args: { text: 'Good start.', findings: 'none' } },      // findings must be a list
+      { tool: 'report', args: { text: 'Mostly fine, but a public page needs a check first.', findings: [
+        { severity: 'suggestion', step: 'ask_guests', title: 'Limit the number of guests', detail: 'Any number is accepted.', fix: 'Give ask_guests a min of 1 and a max of 20.' },
+        { severity: 'problem', step: 'ask_visitor', title: 'No verification on a public page', detail: 'Anyone can register visits.', fix: 'Add a Verify step by email before ask_visitor.' },
+        { severity: 'problem', step: 'no_such_step', title: 'Unknown step is dropped from the link', fix: 'x' },
+        { title: '' }] } }], seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.strictEqual(JSON.stringify(flow), before, 'the flow is not changed');
+  assert.strictEqual(r.text, 'Mostly fine, but a public page needs a check first.');
+  assert.deepStrictEqual(r.findings.map((f) => [f.severity, f.step, f.title]), [
+    ['problem', 'ask_visitor', 'No verification on a public page'], ['problem', null, 'Unknown step is dropped from the link'], ['suggestion', 'ask_guests', 'Limit the number of guests']]);
+  const sys = seen[0].messages[0].content;
+  assert.ok(/Review the flow like an experienced form designer/.test(sys) && /Checklist results:\n- error at load: next goes to "ask_visiter"/.test(sys), sys.slice(0, 200));
+  assert.ok(/Not registered yet \(needs setup\):\n- Connector load_host/.test(sys) && /"id":"ask_guests"/.test(sys) && !/"ui"/.test(sys));
+  assert.strictEqual(seen[0].messages[1].content, 'Review this flow. In particular: Ready for a public page?');
+  assert.deepStrictEqual(seen[0].tools.map((t) => t.name), ['get_step_type', 'get_catalog', 'report']);
+  assert.ok(/There is no tool \\"add_step/.test(seen[2].messages[seen[2].messages.length - 1].content));
+  assert.ok(/findings must be a list/.test(seen[3].messages[seen[3].messages.length - 1].content));
+  assert.ok(progress.includes('Read how verify steps work') && progress.includes('Wrote the review'));
+  const txt = A.reviewText(r);
+  assert.ok(/^Mostly fine/.test(txt) && /1\. \[problem\] No verification on a public page \(ask_visitor\)\n   Anyone can register visits\.\n   Fix: Add a Verify step/.test(txt));
+});
+
+test('explain: report text, or a plain answer; JSON mode; failures; and the prompt for any chat assistant', async () => {
+  const e1 = await A.reviewFlow({ kind: 'explain', flow: VISIT, check, callModel: scripted([{ tool: 'report', args: { text: 'Purpose\nRegisters visitors.', findings: [{ title: 'ignored' }] } }]) });
+  assert.deepStrictEqual([e1.ok, e1.text, e1.findings], [true, 'Purpose\nRegisters visitors.', []]);
+  const plain = 'Purpose\nThis flow registers a visitor: who comes, when, and whether they need parking. It then saves the visit.';
+  const e2 = await A.reviewFlow({ kind: 'explain', flow: VISIT, callModel: async () => ({ content: plain }) });
+  assert.deepStrictEqual([e2.ok, e2.text, e2.calls], [true, plain, 1]);
+  const seen = [];
+  const js = await A.reviewFlow({ kind: 'review', flow: VISIT, toolMode: 'json', callModel: async (req) => { seen.push(req); return { content: '{"tool": "report", "args": {"text": "Fine.", "findings": []}}' }; } });
+  assert.deepStrictEqual([js.ok, js.findings.length, seen[0].tools], [true, 0, null]);
+  assert.ok(/Reply with exactly ONE JSON object/.test(seen[0].messages[0].content));
+  const talk = await A.reviewFlow({ kind: 'review', flow: VISIT, callModel: async () => ({ content: 'Looks great overall, nothing to add here at all, really a fine flow you have built.' }) });
+  assert.ok(!talk.ok && /without a report/.test(talk.error), 'a review needs the report tool');
+  const fail = await A.reviewFlow({ kind: 'review', flow: VISIT, callModel: async () => { throw new Error('HTTP 429'); } });
+  assert.ok(/HTTP 429/.test(fail.error));
+  const pack = A.buildReviewPack({ kind: 'review', flow: VISIT, catalog: {}, problems: [{ level: 'warning', msg: 'W1' }], question: 'Tone?' });
+  assert.ok(/Answer in plain text\./.test(pack) && !/call report/.test(pack) && /- warning: W1/.test(pack) && /In particular: Tone\?$/.test(pack));
+  assert.ok(/Purpose, How it goes/.test(A.buildReviewPack({ kind: 'explain', flow: VISIT })));
+});
+
 test('the system prompt for a change names the selected steps and has the flow without positions', () => {
   const p = A.systemPrompt({ mode: 'change', flow: { flowId: 'f', start: 'a', nodes: [{ id: 'a', type: 'end', text: 'Bye', ui: { x: 1, y: 2 } }] }, focus: ['a'], catalog: { connectors: null } });
   assert.ok(/CHANGING an existing flow/.test(p) && /selected these steps; change them, and others only where needed: a/.test(p));
