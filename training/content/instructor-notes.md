@@ -140,7 +140,7 @@ end;
 - PII on `start_date` shows `[PII_1]` in the debug event's messages.
 
 **L10:**
-- Pinning: the region's **Version** = 1.
+- Pinning: the region's **Version** = 1. After v2 is published, v1 is retired and the region runs v2: a pin holds a version only while it is the published one.
 - A context variable is declared in the flow settings, and the region's **Context** is `branch_hint:P20_BRANCH_HINT`.
 
 **L12:** The solution is in `training/labs/L12/solution.json`. Accept any design that passes the checker and the self-review checklist. Good discussion points:

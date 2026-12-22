@@ -118,10 +118,11 @@ const CHAT = {
   ],
   attrs: [
     { seq: 1, prompt: 'Flow', type: 'TEXT', def: '', req: true, translatable: false,
-      help: 'The flow id (FC_FLOWS), e.g. loan_application. The latest published version runs unless Version is set.' },
+      help: 'The flow id (FC_FLOWS), e.g. loan_application. The active (published) version runs unless Version is set.' },
     { seq: 2, prompt: 'Version', type: 'INTEGER', def: '', req: false,
-      help: 'Pin a published version of the flow. Leave empty for the latest published version. ' +
-            'With Resume on, a saved conversation on another version (an older one after you publish) starts again on this one.' },
+      help: 'Pin a published version of the flow. Leave empty for the active (published) version. ' +
+            'When the pinned version is retired (publishing a newer version retires it), or is not published, the active version runs instead. ' +
+            'With Resume on, a saved conversation on another version than a new one would get starts again on that version.' },
     { seq: 3, prompt: 'Heading', type: 'TEXT', def: 'Assistant', req: false, translatable: true,
       help: 'Title in the chat header.' },
     { seq: 4, prompt: 'Subheading', type: 'TEXT', def: "I'll fill in the form with you", req: false, translatable: true,
@@ -208,8 +209,46 @@ begin
   return l_result;
 end render;
 
--- x04 = start: starts the region's flow (the flow id and version the browser sends are ignored):
---   the Version attribute, or the latest published version when it is empty.
+-- The version a new conversation runs: the Version attribute while that version is published.
+-- Once it is retired (publishing a newer version retires the older ones), or when it is still a
+-- draft or does not exist, the active published version runs instead, so the page keeps working.
+-- Empty Version: the active published version. Null when the flow has no published version.
+function run_version (
+  p_flow   in varchar2,
+  p_pinned in varchar2 )
+  return number
+is
+  l_pin number;
+  l_ver number;
+begin
+  begin
+    l_pin := to_number(trim(p_pinned));
+  exception when value_error then
+    l_pin := null;
+  end;
+  if l_pin is not null then
+    select max(version) into l_ver
+      from fc_flow_versions
+     where flow_id = p_flow
+       and version = l_pin
+       and status = 'PUBLISHED';
+    if l_ver is not null then
+      return l_ver;
+    end if;
+  end if;
+  select max(version) into l_ver
+    from fc_flow_versions
+   where flow_id = p_flow
+     and status = 'PUBLISHED';
+  if l_pin is not null then
+    apex_debug.info('FlowChat: version %s of flow %s is not published; the active version %s runs instead.',
+                    to_char(l_pin), p_flow, nvl(to_char(l_ver), 'none'));
+  end if;
+  return l_ver;
+end run_version;
+
+-- x04 = start: starts the region's flow (the flow id and version the browser sends are ignored)
+--   on run_version: the Version attribute while it is published, else the active published version.
 -- x04 = input: continues a conversation, only one of the region's flow. A resume (after a page
 --   reload) of a conversation on another version than a new start would use is refused, so the
 --   widget starts again on that version: publishing a new version reaches people straight away.
@@ -226,8 +265,9 @@ is
   l_result apex_plugin.t_region_ajax_result;
 begin
   if apex_application.g_x04 = 'start' then
+    l_want := run_version(l_flow, p_region.attribute_02);
     apex_application.g_x01 := l_flow;
-    apex_application.g_x03 := p_region.attribute_02;
+    apex_application.g_x03 := to_char(l_want);   -- null: fc_engine reports that nothing is published
     fc_engine.apex_start;
     return l_result;
   end if;
@@ -248,13 +288,7 @@ begin
     l_cmd := null;
   end;
   if l_cmd = 'resume' then
-    if trim(p_region.attribute_02) is not null then
-      l_want := to_number(trim(p_region.attribute_02));
-    else
-      select max(version) into l_want
-        from fc_flow_versions
-       where flow_id = l_flow and status = 'PUBLISHED';
-    end if;
+    l_want := run_version(l_flow, p_region.attribute_02);
     if l_want is not null and l_want <> l_ver then
       -- the widget forgets the saved conversation and starts a new one
       fc_engine.http_out('{"error":"A different version of this flow is in use. Starting again."}');

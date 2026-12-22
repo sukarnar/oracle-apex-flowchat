@@ -47,7 +47,7 @@
   from fc_events where session_id = (select max(session_id) keep (dense_rank last order by created_at) from fc_sessions)
  order by event_id;</code></pre></div>
 <h2 id="stretch-tasks">Stretch tasks</h2>
-<ul><li>Pin the region to <strong>Version 1</strong> and see that conversations use v1 even though v2 is live.</li><li>Add a <strong>context variable</strong> <code>branch_hint</code> (flow settings) and pass it from the page with <strong>Context</strong> <code>branch_hint:P20_BRANCH_HINT</code>.</li><li>Use the designer's <strong>SQL</strong> button to download a publish script, and compare it with the package.</li></ul>
+<ul><li>Pin the region to <strong>Version 1</strong> while v1 is live, then publish v2. v1 is now retired, so the region starts new conversations on v2 without any change to the page (APEX debug shows which version it used).</li><li>Add a <strong>context variable</strong> <code>branch_hint</code> (flow settings) and pass it from the page with <strong>Context</strong> <code>branch_hint:P20_BRANCH_HINT</code>.</li><li>Use the designer's <strong>SQL</strong> button to download a publish script, and compare it with the package.</li></ul>
     <footer class="pager"><a class="pn prev" href="../modules/m4-operations.html"><small>← Previous</small>Module 4 · Operations</a><a class="pn next" href="../labs/L11.html"><small>Next →</small>L11 · Read Activity and fix the drop-off</a></footer>
   </main>
 </div>
