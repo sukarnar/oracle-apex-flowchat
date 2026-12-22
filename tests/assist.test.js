@@ -191,6 +191,103 @@ test('follow-ups: earlier rounds go along as short request/answer pairs, with wh
   assert.deepStrictEqual(A.historyFrom([]), []);
 });
 
+// ------------------------------------------------------------------ setting up what Needs setup lists
+const VISIT = { flowId: 'visitor_registration', name: 'Visitor registration', start: 'load', nodes: [
+  { id: 'load', type: 'lookup', connector: 'load_host', next: 'ask_visitor' },
+  { id: 'ask_visitor', type: 'ask', slot: 'visitor_name', label: 'Visitor', prompt: 'Name?', input: { kind: 'text' },
+    validators: [{ type: 'server', connector: 'check_visitor' }], next: 'ask_host' },
+  { id: 'ask_host', type: 'ask', slot: 'host_email', prompt: 'Host?', input: { kind: 'email' }, skipIfFilled: true, next: 'ask_date' },
+  { id: 'ask_date', type: 'ask', slot: 'visit_date', prompt: 'Day?', input: { kind: 'date' }, next: 'ask_region' },
+  { id: 'ask_region', type: 'ask', slot: 'region', prompt: 'Region?', input: { kind: 'choice', optionsFrom: 'regions' }, next: 'ask_guests' },
+  { id: 'ask_guests', type: 'ask', slot: 'guests', prompt: 'How many?', input: { kind: 'number' }, next: 'ask_parking' },
+  { id: 'ask_parking', type: 'ask', slot: 'parking', prompt: 'Car?', input: { kind: 'yesno' }, next: 'save' },
+  { id: 'save', type: 'submit', connector: 'register_visit', onSuccess: 'done', onError: 'ask_parking' },
+  { id: 'done', type: 'end', text: 'Registered as {{visit_ref}}. {{host_name}} expects you, {{app_user}}.' }] };
+
+test('connector usage: what a Submit sends and gets back, what a Lookup prefills, which answer a server check gets', () => {
+  const sub = A.connectorUsage(VISIT, 'register_visit');
+  assert.strictEqual(sub.role, 'submit');
+  assert.deepStrictEqual(sub.inputs.map((s) => s.slot + ':' + s.kind), ['visitor_name:text', 'host_email:email', 'visit_date:date', 'region:choice', 'guests:number', 'parking:yesno']);
+  assert.deepStrictEqual(sub.returns, ['visit_ref', 'host_name']);          // used after it, asked nowhere (app_user is built in)
+  const look = A.connectorUsage(VISIT, 'load_host');
+  assert.strictEqual(look.role, 'lookup');
+  assert.deepStrictEqual(look.inputs, []);                                    // nothing is asked before it
+  assert.deepStrictEqual(look.returns, ['visit_ref', 'host_name', 'host_email']); // host_email: asked later with skipIfFilled
+  const chk = A.connectorUsage(VISIT, 'check_visitor');
+  assert.deepStrictEqual([chk.role, chk.slot, chk.roles[0].node], ['validator', 'visitor_name', 'ask_visitor']);
+});
+
+test('the PL/SQL skeleton reads every value into a variable, keeps SQL free of calls, and returns the right JSON', () => {
+  const sql = A.plsqlConnector('register_visit', A.connectorUsage(VISIT, 'register_visit'), 'Saves the visit');
+  assert.ok(/^create or replace function register_visit \(p_payload in clob\) return clob is/.test(sql));
+  assert.ok(/l_visit_date +date;/.test(sql) && /l_visit_date := to_date\(l_slots.get_string\('visit_date'\), 'YYYY-MM-DD'\);/.test(sql));
+  assert.ok(/l_guests +number;/.test(sql) && /l_guests := l_slots.get_number\('guests'\);/.test(sql));
+  assert.ok(/l_parking +varchar2\(1\);   -- 'Y' or 'N'/.test(sql));
+  assert.ok(/l_ret.put\('visit_ref', r_visit_ref\);/.test(sql) && /l_out.put\('slots', l_ret\);/.test(sql));
+  assert.ok(/end register_visit;\n\/$/.test(sql));
+  // the only SQL in it is commented out and uses variables
+  sql.split('\n').filter((l) => /\b(insert|select|update|values)\b/i.test(l) && !/^\s*--/.test(l)).forEach((l) => assert.fail('live SQL: ' + l));
+  assert.ok(/-- values \(l_visitor_name, l_host_email, l_visit_date, l_region, l_user\)/.test(sql), sql);
+  const look = A.plsqlConnector('load_host', A.connectorUsage(VISIT, 'load_host'));
+  assert.ok(/l_out.put\('found', true\);/.test(look) && /when no_data_found then[\s\S]*'found', false/.test(look));
+  const chk = A.plsqlConnector('check_visitor', A.connectorUsage(VISIT, 'check_visitor'));
+  assert.ok(/l_value := l_in.get_string\('value'\);/.test(chk) && /l_out.put\('valid', true\);/.test(chk) && !/l_visit_date/.test(chk));
+});
+
+test('templates and the setup script: connectors and lists are registered with MERGE, other kinds are listed', () => {
+  const needs = A.needsSetup(VISIT, { connectors: [], lovs: [], sources: {} }, [{ kind: 'connectors', id: 'register_visit', description: "Inserts the visit; returns it's reference" }]);
+  assert.deepStrictEqual(needs.map((x) => x.kind + ':' + x.id), ['connectors:load_host', 'connectors:check_visitor', 'lovs:regions', 'connectors:register_visit']);
+  const drafts = needs.map((x) => A.setupTemplate(x, VISIT));
+  assert.deepStrictEqual(drafts[3].def, { id: 'register_visit', description: "Inserts the visit; returns it's reference", target: 'register_visit' });
+  assert.deepStrictEqual([drafts[2].def.type, drafts[2].def.query], ['SQL', '']);
+  drafts[2].def.query = "select region_code, region_name from regions where name <> 'x' order by 2";
+  const script = A.setupScript(drafts, VISIT);
+  assert.ok(/^-- Setup for flow visitor_registration/.test(script) && /\nset define off\n/.test(script) && /\ncommit;$/.test(script));
+  assert.strictEqual((script.match(/merge into fc_connectors/g) || []).length, 3);
+  assert.ok(/c.description = 'Inserts the visit; returns it''s reference'/.test(script), 'quotes are doubled');
+  assert.ok(/values \('regions', 'SQL', q'~select region_code, region_name from regions where name <> 'x' order by 2~'/.test(script));
+  assert.ok(/-- Data source tickets: set it up in the designer\./.test(A.setupScript([A.setupTemplate({ kind: 'sources', id: 'tickets' }, VISIT)], VISIT)));
+  assert.deepStrictEqual(A.setupTemplate({ kind: 'skills', id: 'visit_rules' }, VISIT).def, { id: 'visit_rules', description: '', name: 'Visit rules', content: '' });
+});
+
+test('a model drafts a lookup list with the schema tools; a bad answer is refused and retried', async () => {
+  const seen = [], calls = [];
+  const r = await A.draftSetup({ item: { kind: 'lovs', id: 'regions', description: 'Sales regions' }, flow: VISIT,
+    listTables: async (f) => { calls.push('list:' + f); return [{ name: 'REGIONS' }, { name: 'ORDERS' }]; },
+    describeTable: async (n) => { calls.push('describe:' + n); return { name: n, pk: ['REGION_CODE'], columns: [{ column: 'REGION_CODE', dataType: 'VARCHAR2', nullable: false }, { column: 'REGION_NAME', dataType: 'VARCHAR2', nullable: false }] }; },
+    callModel: scripted([
+      { tool: 'list_tables', args: { filter: 'reg' } },
+      { tool: 'describe_table', args: { name: 'regions' } },
+      { tool: 'answer', args: { query: 'delete from regions' } },
+      { tool: 'answer', args: { description: 'Sales regions, by name', query: 'select region_code, region_name from regions order by 2;' } }], seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(calls, ['list:REG', 'describe:REGIONS']);
+  assert.deepStrictEqual([r.draft.def.query, r.draft.def.description, r.draft.byModel], ['select region_code, region_name from regions order by 2', 'Sales regions, by name', true]);
+  assert.ok(/The query must be a SELECT/.test(seen[3].messages[seen[3].messages.length - 1].content));
+  assert.ok(/ORDER BY the second/.test(seen[0].messages[0].content) && /used by: ask_region/.test(seen[0].messages[0].content));
+  assert.deepStrictEqual(seen[0].tools.map((t) => t.name), ['list_tables', 'describe_table', 'answer']);
+});
+
+test('a model drafts a connector from the skeleton; the PL/SQL must be the whole function; other kinds need no model', async () => {
+  const good = 'create or replace function register_visit (p_payload in clob) return clob is\nbegin\n  return null;\nend register_visit;';
+  const seen = [];
+  const r = await A.draftSetup({ item: { kind: 'connectors', id: 'register_visit' }, flow: VISIT, listTables: async () => [], describeTable: async () => ({}),
+    callModel: scripted([{ tool: 'answer', args: { plsql: 'begin null; end;' } }, { tool: 'answer', args: { description: 'Saves the visit in VISITS', plsql: good } }], seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.strictEqual(r.draft.plsql, good + '\n/');
+  assert.ok(/never call functions or methods/.test(seen[0].messages[0].content) && /create or replace function register_visit/.test(seen[0].messages[0].content));
+  assert.ok(/must be the whole function/.test(seen[1].messages[seen[1].messages.length - 1].content));
+  // a failed model call keeps the template
+  const bad = await A.draftSetup({ item: { kind: 'connectors', id: 'register_visit' }, flow: VISIT, callModel: async () => { throw new Error('HTTP 500'); } });
+  assert.ok(!bad.ok && /HTTP 500/.test(bad.error) && /create or replace function register_visit/.test(bad.draft.plsql) && !bad.draft.byModel);
+  // JSON tool mode
+  const js = await A.draftSetup({ item: { kind: 'lovs', id: 'regions' }, flow: VISIT, toolMode: 'json', listTables: async () => [], describeTable: async () => ({}),
+    callModel: async () => ({ content: '{"tool": "answer", "args": {"query": "select 1, 1 from dual"}}' }) });
+  assert.strictEqual(js.draft.def.query, 'select 1, 1 from dual');
+  const t = await A.draftSetup({ item: { kind: 'tools', id: 'get_balance' }, flow: VISIT, callModel: async () => assert.fail('no model call') });
+  assert.deepStrictEqual([t.ok, t.calls, t.draft.def.type], [true, 0, 'CONNECTOR']);
+});
+
 test('the system prompt for a change names the selected steps and has the flow without positions', () => {
   const p = A.systemPrompt({ mode: 'change', flow: { flowId: 'f', start: 'a', nodes: [{ id: 'a', type: 'end', text: 'Bye', ui: { x: 1, y: 2 } }] }, focus: ['a'], catalog: { connectors: null } });
   assert.ok(/CHANGING an existing flow/.test(p) && /selected these steps; change them, and others only where needed: a/.test(p));

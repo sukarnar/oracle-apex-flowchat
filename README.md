@@ -100,7 +100,7 @@ tests/      engine.test.js           node tests/engine.test.js
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
             expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
-            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup, changes, JSON mode, copy/paste)
+            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, changes, JSON mode, copy/paste)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -1287,8 +1287,23 @@ The designer's **Assistant** tab turns a description into a flow, or changes the
 - **Needs setup:** the assistant never creates connectors, lookup lists, data sources or other
   registry entries. Ids it uses that are not registered are listed, with what the model thinks they
   should do. In file mode the designer cannot check the registry, so it lists every id it uses.
+- **Set up what is missing:** each Needs setup item has a **Set up** button. It never saves anything by
+  itself; it opens a draft for you to check:
+  - **Connector:** the connector form, filled in, with a **PL/SQL function** to create. The function is
+    built from how the flow uses the connector: it reads each answer into a variable of the right type
+    (dates with `to_date`, numbers with `get_number`), returns `{"ok", "message", "slots"}` for a Submit,
+    `{"found", "slots"}` for a Lookup or `{"valid", "message"}` for a server check, and puts the values the
+    flow uses afterwards (e.g. `{{reference}}`) in `slots`. With an allowed model, the model looks at the
+    schema (table names and columns, read only) and fills in the TODO part. Run the function in SQL
+    Workshop or SQLcl yourself, then save the connector. The designer does not create functions.
+  - **Lookup list:** the list form with a query; with a model, written from a table it found.
+  - **Data source:** added on the Data tab, where you pick the table. **Document collection:** the
+    Knowledge tab. **Agent tool, skill, REST API, AI model:** their forms, with the id filled in.
+  - **Download setup script:** one SQL script with the connector functions and `MERGE` statements for
+    `FC_CONNECTORS` and `FC_LOVS`, for a developer or DBA. In file mode **Set up** shows the same script.
 - **What the model sees:** the request, the flow definition, and the catalog: ids, descriptions and
-  field names. Never sample rows, answers or other business data.
+  field names (and, when it drafts a connector or lookup list, table and column names). Never sample rows,
+  answers or other business data.
 
 **In APEX:** each model call goes through `FC_DESIGNER` (action `aiDesign`) to a model in
 `FC_AI_PROVIDERS`, so the API key stays in the Web Credential. Only models an admin allowed may be
