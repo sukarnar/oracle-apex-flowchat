@@ -30,6 +30,9 @@
  * Lists are fetched again on every turn (never cached across turns), so they are always current.
  * A list whose parameters aren't all answered yet has no options.
  *
+ * Server values: options.appItems (an object, or fn({flowId}) -> object), read when a conversation
+ * starts, like APEX application items. Each is added to the context (over a page value of the same
+ * name), so {{context.g_dept_id}} works, and connectors get them as appItems.
  * Signed-in user: options.appUser (a string, or fn({sessionId, flowId}) -> string) is available to
  * prompts and conditions as the built-in {{app_user}}. Set it from your server's authentication,
  * never from the browser. A slot or context value named app_user never overrides it. Every
@@ -2374,7 +2377,8 @@
       if (!fn) return Promise.reject(new Error('Unknown connector "' + name + '"'));
       var payload = Object.assign({ sessionId: ctx.sid, flowId: ctx.flow.flowId,
                                     slots: clone(ctx.st.slots), context: clone(ctx.st.context) }, extra,
-                                  { appUser: appUserOf(ctx) });   // last: server-set, never overridden
+                                  { appUser: appUserOf(ctx) },   // last: server-set, never overridden
+                                  ctx.st.appItems ? { appItems: clone(ctx.st.appItems) } : {});
       var t0 = Date.now();
       var logged = clone(payload);
       if ('code' in logged) logged.code = '(one-time code, not logged)';
@@ -3445,8 +3449,11 @@
       }
       var flow = compile(key).flow;
       var sid = randomId();
+      var items = typeof options.appItems === 'function' ? options.appItems({ flowId: flowId }) : options.appItems;
+      items = items && typeof items === 'object' ? clone(items) : null;
       var st = { flowId: flowId, flowKey: key, version: flow.version || 1, status: 'in_progress', current: null,
-                 slots: {}, history: [], editing: false, context: clone(context || {}), records: {}, results: {}, editingField: null,
+                 slots: {}, history: [], editing: false, context: Object.assign(clone(context || {}), items || {}), records: {}, results: {}, editingField: null,
+                 appItems: items,
                  verify: {}, verified: {}, verifiedLast: null, repeat: {}, bulk: {} };
       sessions.set(sid, st);
       var ctx = makeCtx(sid, st);

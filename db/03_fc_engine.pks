@@ -28,8 +28,15 @@ create or replace package fc_engine authid definer as
   ------------------------------------------------------------------------------
 
   -- p_version pins a published version; null = the latest published version.
+  -- p_app_items: values read on the server (see app_items), as a JSON object. They are added to the
+  -- context (over a page value of the same name) and sent to connectors as "appItems".
   function start_session (p_flow_id in varchar2, p_context in clob default null,
-                          p_version in number default null) return clob;
+                          p_version in number default null, p_app_items in clob default null) return clob;
+  -- The current APEX session's application items as {"g_dept_id": "10", ...} (names in lower case),
+  -- plus app_id, app_page_id, app_session and browser_language. p_spec: "*" = every application item
+  -- of the application (names that look like secrets left out), or a list such as "G_DEPT_ID,G_ROLE",
+  -- or both ("*,-G_INTERNAL" leaves one out). null or "NONE" = nothing. Outside APEX: {}.
+  function app_items (p_spec in varchar2 default '*') return clob;
   function handle_input  (p_session_id in varchar2, p_input in clob) return clob;
 
   -- Repository helpers
@@ -49,9 +56,10 @@ create or replace package fc_engine authid definer as
 
   -- HTTP entry points -------------------------------------------------------
   -- APEX Ajax Callback processes: FC_START -> fc_engine.apex_start; FC_INPUT -> fc_engine.apex_input
-  --   apex_start: x01 = flow id, x02 = context JSON, x03 = version (optional)
+  --   apex_start: x01 = flow id, x02 = context JSON, x03 = version (optional);
+  --     p_app_items = which application items to capture (see app_items), e.g. fc_engine.apex_start('*')
   --   apex_input: x01 = session id, x02 = input JSON (or p_clob_01 when it is larger than 8K)
-  procedure apex_start;
+  procedure apex_start (p_app_items in varchar2 default null);
   procedure apex_input;
 
   -- ORDS handlers (see 06_ords_module.sql)

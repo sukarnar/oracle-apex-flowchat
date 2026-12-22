@@ -88,5 +88,26 @@ const flow = {
       { field: 'status', op: 'eq', value: 'OPEN' },
       { field: 'owner', op: 'eq', value: 'JSMITH' }]);
   });
+  await test('application items: read when the conversation starts, over page values, and sent to connectors as appItems', async () => {
+    const seen = [];
+    const f = { flowId: 'items', start: 'hi', context: ['g_dept_id'], nodes: [
+      { id: 'hi', type: 'message', text: 'Dept {{g_dept_id}}, role {{context.g_role}}, page {{context.app_page_id}}.', next: 'save' },
+      { id: 'save', type: 'submit', connector: 'save', onSuccess: 'done', onError: 'done' },
+      { id: 'done', type: 'end', text: 'Bye.' }] };
+    let calls = 0;
+    const eng = FC.createEngine({ flows: [f], appUser: 'JSMITH',
+      appItems: (o) => { calls++; return { g_dept_id: '10', g_role: 'MANAGER', app_page_id: '20', from: o.flowId }; },
+      connectors: { save: async (p) => { seen.push(p); return { ok: true }; } } });
+    const t = await eng.start('items', { g_role: 'ADMIN', page: 'P20' });   // the page tries to pass a role
+    assert.match(texts(t), /Dept 10, role MANAGER, page 20\./);
+    assert.strictEqual(calls, 1);
+    assert.deepStrictEqual(seen[0].appItems, { g_dept_id: '10', g_role: 'MANAGER', app_page_id: '20', from: 'items' });
+    assert.strictEqual(seen[0].context.g_role, 'MANAGER');
+    assert.strictEqual(seen[0].context.page, 'P20');
+    assert.strictEqual(seen[0].slots.g_dept_id, '10');      // declared, so it fills the field too
+    const plain = FC.createEngine({ flows: [f], connectors: { save: async (p) => { seen.push(p); return { ok: true }; } } });
+    await plain.start('items', {});
+    assert.ok(!('appItems' in seen[1]), 'no appItems without the option');
+  });
   console.log(passed + ' passed');
 })();
