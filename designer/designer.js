@@ -4331,7 +4331,7 @@
   // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
   // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
   const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, needsDesc: {},
-    rounds: [], roundsFlow: null, drafts: {}, settingUp: null, images: [] };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
+    rounds: [], roundsFlow: null, drafts: {}, settingUp: null, images: [], question: '', report: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
   const lastRound = () => AS.rounds[AS.rounds.length - 1];
   function assistStartOver() { AS.rounds = []; AS.roundsFlow = null; AS.needsDesc = {}; }
   const ASSIST_EXAMPLES = [
@@ -4388,10 +4388,14 @@
         'You then see what it added and changed, and keep it or discard it. Nothing is published.' }));
 
     if (AS.review) { body.append(assistReviewCard()); }
-    else { const needs = assistNeeds(); if (needs.length) body.append(needsSection(needs)); }
+    else if (AS.mode !== 'review') { const needs = assistNeeds(); if (needs.length) body.append(needsSection(needs)); }
+    if (AS.report && AS.report.flowId === S.flow.flowId) body.append(reportCard());
 
     const sel1 = S.sel && S.sel.kind === 'node' && byId(S.sel.id) ? S.sel.id : null;
-    body.append(F('What to do', sel([['new', 'Create a new flow'], ['change', 'Change this flow']], AS.mode, (v) => { AS.mode = v; renderAssist(); })));
+    if (AS.mode === 'review' && !S.flow.nodes.length) AS.mode = 'new';
+    body.append(F('What to do', sel([['new', 'Create a new flow'], ['change', 'Change this flow']].concat(S.flow.nodes.length ? [['review', 'Explain or review this flow']] : []),
+      AS.mode, (v) => { AS.mode = v; renderAssist(); })));
+    if (AS.mode === 'review') { renderReviewMode(body, provs); return; }
     if (AS.mode === 'new' && !flowIsEmpty()) body.append(h('p', { class: 'hint', text: 'The new flow replaces the one on the canvas. Undo brings it back.' }));
     if (AS.mode === 'change' && AS.rounds.length && AS.roundsFlow === S.flow.flowId) body.append(h('div', { class: 'rowx assist-convo' },
       h('span', { class: 'hint', text: 'The assistant remembers your ' + (AS.rounds.length === 1 ? 'request' : AS.rounds.length + ' requests') + ' on this flow, and what it did.' }),
@@ -4416,13 +4420,7 @@
         AS.running ? h('button', { class: 'btn', text: 'Stop', onclick: () => { if (AS.abort) AS.abort.aborted = true; } })
           : h('button', { class: 'btn primary', text: AS.review ? 'Change the draft' : AS.mode === 'new' ? 'Draft the flow' : 'Change the flow', disabled: !provs.length, onclick: () => assistRun(sel1) })));
     }
-    if (AS.running || AS.log.length) {
-      const log = h('ol', { class: 'assist-log', id: 'fcd-assistLog' });
-      AS.log.forEach((t) => log.append(h('li', { class: /^Retry needed/.test(t) ? 'retry' : '', text: t })));
-      if (AS.running) log.append(h('li', { class: 'working', text: 'Working…' }));
-      body.append(h('h4', { class: 'sub', text: 'Progress' }), log);
-    }
-    if (AS.error) body.append(h('div', { class: 'prob error', text: AS.error }));
+    progressBlock(body);
 
     // without a model (file mode, or no model allowed): any chat assistant
     const paste = h('textarea', { class: 'in mono', rows: 6, placeholder: 'Paste the whole answer here, including the ```json block.' });
@@ -4682,6 +4680,105 @@
         fileIn),
       h('div', { class: 'hint', text: (AS.images.length ? 'The model reads the fields from the image. ' : 'Or paste a screenshot into the box above (Ctrl+V). ') +
         'Use a blank form: whatever is on the image is sent to the model. The model must be able to read images.' }));
+  }
+
+  // ---- explain or review this flow (read only); each finding can be handed to "change" mode with one click.
+  function renderReviewMode(body, provs) {
+    const q = h('textarea', { class: 'in', rows: 3, placeholder: 'Is it ready for a public page? Is the wording right for customers?' });
+    q.value = AS.question;
+    q.addEventListener('input', () => { AS.question = q.value; });
+    body.append(F('Anything in particular? (optional)', q, 'Explain writes a summary for a colleague who takes the flow over. Review lists problems and suggestions, each with a fix the assistant can make.'));
+    if (BACKEND) {
+      if (!provs.length) body.append(h('div', { class: 'prob warning', text: 'No AI model may be used by the designer yet. An admin ticks "The designer may use it" on a model in Admin › AI models. Until then, use Copy prompt below.' }));
+      else body.append(F('AI model', sel(provs.map((p) => [p.id, p.id + (p.model ? ' (' + p.model + ')' : '')]), AS.provider, (v) => { AS.provider = v; }, { mono: true }),
+        'It is sent the flow, the Checklist results and the catalog ids, never your data.'));
+      body.append(h('div', { class: 'actions' }, AS.running ? h('button', { class: 'btn', text: 'Stop', onclick: () => { if (AS.abort) AS.abort.aborted = true; } }) : [
+        h('button', { class: 'btn primary', text: 'Review it', disabled: !provs.length, onclick: () => assistReviewRun('review') }),
+        h('button', { class: 'btn', text: 'Explain it', disabled: !provs.length, onclick: () => assistReviewRun('explain') })]));
+    }
+    progressBlock(body);
+    body.append(h('details', { class: 'f', open: !BACKEND || !provs.length },
+      h('summary', { text: BACKEND ? 'Use another assistant instead' : 'Explain or review with any chat assistant' }),
+      h('p', { class: 'hint', text: 'Copies a prompt with the flow and its Checklist results. Paste it into the assistant you use and read the answer there. Check what your organisation allows first.' }),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', text: 'Copy review prompt', onclick: () => copyReviewPack('review') }),
+        h('button', { class: 'btn', text: 'Copy explain prompt', onclick: () => copyReviewPack('explain') }))));
+  }
+  function progressBlock(body) {
+    if (AS.running || AS.log.length) {
+      const log = h('ol', { class: 'assist-log', id: 'fcd-assistLog' });
+      AS.log.forEach((t) => log.append(h('li', { class: /^Retry needed/.test(t) ? 'retry' : '', text: t })));
+      if (AS.running) log.append(h('li', { class: 'working', text: 'Working…' }));
+      body.append(h('h4', { class: 'sub', text: 'Progress' }), log);
+    }
+    if (AS.error) body.append(h('div', { class: 'prob error', text: AS.error }));
+  }
+  function copyReviewPack(kind) {
+    const text = window.FlowChatAssist.buildReviewPack({ kind, flow: S.flow, catalog: assistCatalog(), problems: checkDraft(S.flow), question: AS.question.trim() });
+    copyText(text, 'Copied. Paste it into your assistant.');
+  }
+  async function assistReviewRun(kind) {
+    const A = window.FlowChatAssist;
+    const prov = assistProviders().find((p) => p.id === AS.provider);
+    if (!prov) return;
+    if (!S.flow.nodes.length) { toast('The flow is empty.'); return; }
+    AS.running = true; AS.log = []; AS.error = ''; AS.abort = { aborted: false };
+    AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+    renderAssist();
+    let first = true;
+    const r = await A.reviewFlow({ kind, flow: S.flow, catalog: assistCatalog(), schema: await assistSchema(), check: checkDraft, question: AS.question,
+      toolMode: prov.toolMode === 'json' ? 'json' : 'native', signal: AS.abort,
+      callModel: (req) => {
+        const p = BACKEND.call('aiDesign', { provider: prov.id, messages: req.messages, tools: req.tools, session: AS.session,
+          request: first ? (kind === 'explain' ? 'Explain' : 'Review') + ' flow ' + (S.flow.flowId || '') + (AS.question.trim() ? ': ' + AS.question.trim() : '') : undefined });
+        first = false;
+        return p;
+      },
+      onProgress: (e) => { if (e.text) { AS.log.push(e.text); renderAssistLog(); } }
+    }).catch((e) => ({ ok: false, error: e.message }));
+    AS.running = false;
+    if (r.ok) { AS.report = Object.assign(r, { flowId: S.flow.flowId }); AS.log = []; }
+    else AS.error = r.error;
+    renderAssist();
+  }
+  // Hands one finding to "change" mode: its fix becomes the request, its step the focus.
+  async function assistFix(f) {
+    const step = f.step && byId(f.step) ? f.step : null;
+    AS.mode = 'change';
+    AS.request = f.fix || (f.title + (f.detail ? '. ' + f.detail : ''));
+    f.state = 'fixing';
+    if (step) { S.sel = { kind: 'node', id: step }; renderCanvas(); }
+    await assistRun(step);
+    f.state = AS.review ? 'drafted' : null;
+    renderAssist();
+  }
+  function reportCard() {
+    const A = window.FlowChatAssist, r = AS.report;
+    const probs = r.findings.filter((f) => f.severity === 'problem').length, sugg = r.findings.length - probs;
+    const canFix = !!(BACKEND && assistProviders().length);
+    const card = h('div', { class: 'card assist-report' },
+      h('div', { class: 'card-h' }, h('span', { class: 'grow', text: r.kind === 'explain' ? 'Explanation' : 'Review' }),
+        r.kind === 'review' ? h('span', { class: 'chip ai-problem', text: probs + ' problem' + (probs === 1 ? '' : 's') }) : null,
+        r.kind === 'review' ? h('span', { class: 'chip', text: sugg + ' suggestion' + (sugg === 1 ? '' : 's') }) : null,
+        h('button', { class: 'x', text: '×', title: 'Close', onclick: () => { AS.report = null; renderAssist(); } })),
+      h('div', { class: 'assist-text', text: r.text }));
+    if (r.kind === 'review') {
+      if (!r.findings.length) card.append(h('div', { class: 'allgood', text: 'No findings.' }));
+      r.findings.forEach((f) => {
+        card.append(h('div', { class: 'finding ' + f.severity },
+          h('div', { class: 'finding-h' }, h('b', { text: f.title }),
+            f.step ? h('button', { class: 'lnk mono', text: f.step, title: 'Show this step', onclick: () => { if (byId(f.step)) { S.sel = { kind: 'node', id: f.step }; renderCanvas(); centerOn(f.step); } } }) : null),
+          f.detail ? h('div', { class: 'finding-d', text: f.detail }) : null,
+          f.fix ? h('div', { class: 'finding-fix' }, h('span', { text: 'Fix: ' + f.fix }),
+            f.state === 'fixing' ? h('span', { class: 'hint', text: 'Drafting…' })
+              : f.state === 'drafted' ? h('span', { class: 'hint', text: 'Drafted: Keep or Discard it above.' })
+              : canFix ? h('button', { class: 'btn', text: 'Fix it', disabled: AS.running, title: 'The assistant changes the flow as the fix says; you then keep or discard the draft', onclick: () => assistFix(f) }) : null) : null));
+      });
+    }
+    card.append(h('div', { class: 'actions' },
+      h('button', { class: 'btn', text: 'Copy', onclick: () => copyText(A.reviewText(r), 'Copied.') }),
+      r.usage && (r.usage.prompt || r.usage.completion) ? h('span', { class: 'hint', text: r.calls + ' model call(s), ' + r.usage.prompt + ' prompt and ' + r.usage.completion + ' reply tokens.' }) : null));
+    return card;
   }
 
   function assistCopyPrompt(focusId) {

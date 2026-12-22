@@ -340,3 +340,14 @@
 .fcd .assist-thumb { position: relative; width: 84px; height: 64px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: #fff; }
 .fcd .assist-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 .fcd .assist-thumb .x { position: absolute; top: 2px; right: 2px; background: var(--panel); border-radius: 50%; width: 20px; height: 20px; line-height: 18px; padding: 0; }
+.fcd .assist-report .card-h .x { margin-left: 4px; }
+.fcd .assist-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; margin-bottom: 8px; }
+.fcd .chip.ai-problem { background: var(--err-bg); color: var(--err); }
+.fcd .finding { border-left: 3px solid var(--warn); background: var(--panel); border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; font-size: 12.5px; }
+.fcd .finding.problem { border-left-color: var(--err); }
+.fcd .finding-h { display: flex; gap: 8px; align-items: baseline; }
+.fcd .finding-h b { flex: 1; }
+.fcd .finding-d { color: var(--muted); margin-top: 3px; line-height: 1.45; }
+.fcd .finding-fix { display: flex; gap: 8px; align-items: center; margin-top: 5px; line-height: 1.45; }
+.fcd .finding-fix > span:first-child { flex: 1; }
+.fcd .finding-fix .btn { flex: none; }

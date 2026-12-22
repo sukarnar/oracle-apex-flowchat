@@ -100,7 +100,7 @@ tests/      engine.test.js           node tests/engine.test.js
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
             expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
-            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, images, changes, JSON mode, copy/paste)
+            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, images, explain and review, changes, JSON mode, copy/paste)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -1293,6 +1293,16 @@ The designer's **Assistant** tab turns a description into a flow, or changes the
   remembers your earlier requests on this flow, what it did and whether you kept it, so "make that
   optional" works (**Start over** forgets them). Steps it inserts push the rest of their path down,
   so the flow stays in one column. Nothing is saved in the database or published until you do it yourself.
+- **Explain or review this flow:** a third choice in **What to do**. It changes nothing.
+  - **Review it** lists problems and suggestions, each tied to a step: missing fields, unclear wording,
+    the wrong kind of answer or no limits, unhandled errors, personal data not marked, public pages
+    without a Verify step. The model also sees the Checklist results, so it looks for what the
+    Checklist cannot see. **Fix it** on a finding hands its fix to **Change this flow**, with that step
+    as the focus; you then keep or discard the draft as usual.
+  - **Explain it** writes a summary for a colleague who takes the flow over: purpose, the path,
+    branches, what it saves or sends, personal data and what needs setup. **Copy** copies either.
+  - Add a question in the box ("Is it ready for a public page?"). Without a model, **Copy review
+    prompt** and **Copy explain prompt** work with any chat assistant.
 - **Needs setup:** the assistant never creates connectors, lookup lists, data sources or other
   registry entries. Ids it uses that are not registered are listed, with what the model thinks they
   should do. In file mode the designer cannot check the registry, so it lists every id it uses.

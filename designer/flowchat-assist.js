@@ -938,6 +938,148 @@
     return { ok: !!answer, error: error, draft: draft, calls: calls, usage: usage };
   }
 
+  // ------------------------------------------------------------------------------------------- explain and review
+  // Read-only: the model reads the flow (with the Checklist results and what needs setup) and writes an explanation
+  // for a colleague, or a review with findings. Each finding has a fix written as a request the assistant can carry
+  // out in "change" mode. Nothing is edited here.
+  var REVIEW_TOOLS = [
+    { name: 'get_step_type', description: 'The properties, ports and an example of one step type.', parameters: { type: 'object', properties: { type: { type: 'string' } }, required: ['type'] } },
+    { name: 'get_catalog', description: 'What is registered. Without arguments: every kind with ids. With kind and id: the details (e.g. the fields of a data source).',
+      parameters: { type: 'object', properties: { kind: { type: 'string', enum: Object.keys(KIND_LABEL) }, id: { type: 'string' } } } },
+    { name: 'report', description: 'Your answer; call it once at the end. "text": the explanation, or for a review a short overall verdict. ' +
+      '"findings" (review only): [{"severity": "problem" | "suggestion", "step": "<step id or empty>", "title": "<short>", "detail": "<why it matters>", ' +
+      '"fix": "<what to change, written as an instruction to the flow designer>"}].',
+      parameters: { type: 'object', properties: { text: { type: 'string' }, findings: { type: 'array', items: { type: 'object' } } }, required: ['text'] } }
+  ];
+  var EXPLAIN_RULES = [
+    'Explain the flow for a colleague who takes it over, in plain words, in the language of the flow. Use these short sections, each a',
+    'line with its name and then a few lines or "- " bullets: Purpose, How it goes (the path, grouping simple questions), Branches,',
+    'What it saves or sends (connectors, emails, Teams, REST calls; what each gets), Personal data, Needs setup (only if something does).',
+    'Leave out a section that has nothing to say. At most about 350 words. Do not invent behaviour the flow does not have.'
+  ].join('\n');
+  var REVIEW_RULES = [
+    'Review the flow like an experienced form designer before it goes live. The Checklist below already catches broken links and',
+    'unknown ids; look for what it cannot see:',
+    '- Purpose: fields an obvious form of this kind needs but lacks; questions it does not need.',
+    '- Wording: clear, friendly, one thing per question, the same language everywhere, labels that read well in the Summary.',
+    '- Answers: the right input (email, date, number with sensible min and max, choice with complete options), required vs optional.',
+    '- Paths: a Summary before Submit, Submit onError and Lookup onNotFound handled, loops that can end, End texts that say what happens next.',
+    '- Data and privacy: personal data in piiSlots, secrets as hidden answers, public pages verified before data is shown or changed,',
+    '  emails sent only to addresses that are safe to use, agents and chats on internal models when they see data.',
+    'Give at most 12 findings, the important ones first. A problem is something that will go wrong or mislead people; a suggestion',
+    'makes it better. Name the step. Write each fix as a concrete instruction ("Make phone optional and check it is 6 to 15 digits").',
+    'If the flow is good, say so in the text and give few or no findings.'
+  ].join('\n');
+  function reviewPrompt(o) {
+    var types = Object.keys(STEP_TYPES).map(function (t) { return '- ' + t + ': ' + STEP_TYPES[t].desc; }).join('\n');
+    var probs = (o.problems || []).map(function (p) { return '- ' + p.level + (p.nodeId ? ' at ' + p.nodeId : '') + ': ' + p.msg; }).join('\n') || '- none';
+    var needs = (o.needs || []).map(function (x) { return '- ' + x.label + ' ' + x.id + ' (used by ' + x.usedBy.join(', ') + ')'; }).join('\n') || '- nothing';
+    return ['You know FlowChat flows well. A flow is a conversational form: a JSON graph of steps that a chat widget runs, asking one',
+      'question at a time and checking every answer like a form would. You only read here; you change nothing.', '',
+      o.kind === 'explain' ? EXPLAIN_RULES : REVIEW_RULES, '',
+      'Use get_step_type or get_catalog only if you need details, then call report once.', '',
+      'Step types:', types, '',
+      'Catalog (ids that exist):', catalogIndex(o.catalog), '',
+      'Checklist results:', probs, '',
+      'Not registered yet (needs setup):', needs, '',
+      'The flow:', short(forModel(o.flow), 30000)].join('\n');
+  }
+  // opts: {kind: "explain" | "review", flow, catalog, schema, check(flow), callModel, toolMode, question, limits: {maxCalls}, signal, onProgress}
+  // -> {ok, error, kind, text, findings: [{severity, step, title, detail, fix}], calls, usage}
+  async function reviewFlow(opts) {
+    var kind = opts.kind === 'explain' ? 'explain' : 'review', flow = clone(opts.flow || { nodes: [] });
+    flow.nodes = flow.nodes || [];
+    var ctx = { catalog: opts.catalog || {}, schema: opts.schema || null };
+    var tools = makeTools(clone(flow), ctx);
+    var native = opts.toolMode !== 'json', maxCalls = (opts.limits && opts.limits.maxCalls) || 8;
+    var progress = typeof opts.onProgress === 'function' ? opts.onProgress : function () {};
+    var problems = opts.check ? (opts.check(flow) || []) : [];
+    var sys = reviewPrompt({ kind: kind, flow: flow, catalog: ctx.catalog, problems: problems, needs: needsSetup(flow, ctx.catalog, []) }) +
+      (native ? '' : '\n\nReply with exactly ONE JSON object per message and nothing else: {"tool": "<name>", "args": {...}}. Tools:\n' +
+        REVIEW_TOOLS.map(function (t) { return '- ' + t.name + ': ' + t.description + ' Arguments: ' + JSON.stringify(t.parameters.properties); }).join('\n'));
+    var ask = String(opts.question || '').trim();
+    var messages = [{ role: 'system', content: sys },
+      { role: 'user', content: (kind === 'explain' ? 'Explain this flow.' : 'Review this flow.') + (ask ? ' In particular: ' + ask.slice(0, 2000) : '') }];
+    var byId = {};
+    flow.nodes.forEach(function (n) { byId[n.id] = n; });
+    var usage = { prompt: 0, completion: 0 }, calls = 0, nudges = 0, result = null, error = null;
+    var exec = function (name, a) {
+      a = a || {};
+      if (name === 'get_step_type' || name === 'get_catalog') return tools[name](a);
+      if (name !== 'report') return { error: 'There is no tool "' + name + '". Tools: get_step_type, get_catalog, report.' };
+      var text = String(a.text || '').trim();
+      if (!text) return { error: 'text is empty.' };
+      var findings = [];
+      if (kind === 'review') {
+        if (a.findings !== undefined && !Array.isArray(a.findings)) return { error: 'findings must be a list.' };
+        (a.findings || []).slice(0, 20).forEach(function (f) {
+          if (!isObj(f) || !String(f.title || '').trim()) return;
+          var step = f.step && byId[String(f.step)] ? String(f.step) : null;
+          findings.push({ severity: f.severity === 'problem' ? 'problem' : 'suggestion', step: step, title: String(f.title).trim().slice(0, 200),
+            detail: String(f.detail || '').trim().slice(0, 1000), fix: String(f.fix || '').trim().slice(0, 1000) });
+        });
+        findings.sort(function (x, y) { return (x.severity === 'problem' ? 0 : 1) - (y.severity === 'problem' ? 0 : 1); });
+      }
+      result = { text: text.slice(0, 8000), findings: findings };
+      return { ok: true };
+    };
+    while (!result && calls < maxCalls) {
+      if (opts.signal && opts.signal.aborted) { error = 'Stopped.'; break; }
+      calls++;
+      var resp;
+      try { resp = (await opts.callModel({ messages: messages, tools: native ? REVIEW_TOOLS : null, toolMode: native ? 'native' : 'json' })) || {}; }
+      catch (e) { error = 'The model call failed: ' + (e && e.message || e); break; }
+      if (resp.usage) { usage.prompt += +resp.usage.prompt_tokens || 0; usage.completion += +resp.usage.completion_tokens || 0; }
+      var tcs = [];
+      if (native) {
+        (resp.tool_calls || []).forEach(function (tc, i) {
+          var f = tc && tc.function || {}, args = f.arguments;
+          if (typeof args === 'string') { try { args = args.trim() ? JSON.parse(args) : {}; } catch (e) { args = {}; } }
+          tcs.push({ id: tc.id || 'r' + calls + '_' + i, name: f.name, args: args || {} });
+        });
+        messages.push({ role: 'assistant', content: resp.content || null, tool_calls: tcs.length ? tcs.map(function (t) { return { id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args) } }; }) : undefined });
+      } else {
+        var j = firstJson(resp.content);
+        messages.push({ role: 'assistant', content: String(resp.content || '') });
+        if (j && j.tool) tcs.push({ name: String(j.tool), args: isObj(j.args) ? j.args : {} });
+      }
+      if (!tcs.length) {
+        // a model that just answers in text: take that as the explanation (not for a review, which needs findings)
+        if (kind === 'explain' && resp.content && String(resp.content).trim().length > 80) { result = { text: String(resp.content).trim().slice(0, 8000), findings: [] }; break; }
+        if (++nudges > 2) { error = 'The model stopped without a report.'; break; }
+        messages.push({ role: 'user', content: native ? 'Call report with your answer.' : 'Reply with one JSON object only: {"tool": "report", "args": {...}}.' });
+        continue;
+      }
+      for (var i = 0; i < tcs.length; i++) {
+        var res = exec(tcs[i].name, tcs[i].args);
+        progress({ type: 'tool', name: tcs[i].name, text: tcs[i].name === 'report' ? (res.error ? 'Retry needed: ' + res.error : 'Wrote the ' + (kind === 'explain' ? 'explanation' : 'review'))
+          : tcs[i].name === 'get_step_type' ? 'Read how ' + (tcs[i].args.type || '') + ' steps work' : 'Looked up the catalog' });
+        if (native) messages.push({ role: 'tool', tool_call_id: tcs[i].id, content: short(res, 8000) });
+        else messages.push({ role: 'user', content: 'Result of ' + tcs[i].name + ': ' + short(res, 8000) });
+      }
+    }
+    if (!result && !error) error = 'The model used all ' + maxCalls + ' calls without a report.';
+    return { ok: !!result, error: error, kind: kind, text: result ? result.text : '', findings: result ? result.findings : [], problems: problems, calls: calls, usage: usage };
+  }
+  // The same as one prompt for any chat assistant (the answer is read there; nothing comes back).
+  function buildReviewPack(o) {
+    return reviewPrompt({ kind: o.kind === 'explain' ? 'explain' : 'review', flow: o.flow, catalog: o.catalog || {}, problems: o.problems || [], needs: needsSetup(o.flow || { nodes: [] }, o.catalog || {}, []) })
+      .replace('You only read here; you change nothing.', 'Answer in plain text.')
+      .replace('Use get_step_type or get_catalog only if you need details, then call report once.\n\n', '')
+      .replace(/Write each fix as a concrete instruction/, 'For each finding give the step, why it matters, and the fix as a concrete instruction') +
+      (o.question ? '\n\nIn particular: ' + o.question : '');
+  }
+  // A review as plain text, e.g. to paste into a ticket.
+  function reviewText(r) {
+    var L = [r.text];
+    (r.findings || []).forEach(function (f, i) {
+      L.push('', (i + 1) + '. [' + f.severity + '] ' + f.title + (f.step ? ' (' + f.step + ')' : ''));
+      if (f.detail) L.push('   ' + f.detail);
+      if (f.fix) L.push('   Fix: ' + f.fix);
+    });
+    return L.join('\n');
+  }
+
   // ------------------------------------------------------------------------------------------- without a model
   // One text to paste into any chat assistant; it answers with the whole flow, which parsePasted reads back.
   function buildPromptPack(o) {
@@ -978,6 +1120,7 @@
   return {
     STEP_TYPES: STEP_TYPES, TOOL_DEFS: TOOL_DEFS, KIND_LABEL: KIND_LABEL,
     run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom, MAX_IMAGES: MAX_IMAGES,
+    reviewFlow: reviewFlow, buildReviewPack: buildReviewPack, reviewText: reviewText, REVIEW_TOOLS: REVIEW_TOOLS,
     slotSpecs: slotSpecs, connectorUsage: connectorUsage, plsqlConnector: plsqlConnector, setupTemplate: setupTemplate, setupScript: setupScript, draftSetup: draftSetup, SETUP_TOOLS: SETUP_TOOLS,
     buildPromptPack: buildPromptPack, parsePasted: parsePasted, systemPrompt: systemPrompt, firstJson: firstJson, portsOf: portsOf
   };
