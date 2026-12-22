@@ -100,7 +100,7 @@ tests/      engine.test.js           node tests/engine.test.js
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
             expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
-            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, changes, JSON mode, copy/paste)
+            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, images, changes, JSON mode, copy/paste)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -1274,6 +1274,15 @@ The designer's **Assistant** tab turns a description into a flow, or changes the
 
 - **Create a new flow:** describe the form ("A leave request: leave type, first day, number of days…").
   **Change this flow:** say what should change. If a step is selected, the model focuses on it.
+- **From a screenshot or paper form:** attach up to 4 images (**Attach a screenshot or photo of a form**,
+  or paste a screenshot into the request box with Ctrl+V). The model builds one question per field,
+  in the form's order and with its labels: date boxes become dates, tick boxes yes/no, radio buttons
+  a choice with those options, tables a Repeat, and fields marked * required. The request box can stay
+  empty. Images are shrunk in the browser (longest side 1600 px, JPEG) and sent with the first request
+  only; follow-ups remember just their names. The model must read images (a vision model). **Use a
+  blank form**: whatever is on the image goes to the model, though it is told never to copy filled-in
+  data into the flow. PDFs are not read: attach a screenshot of each page. With **Copy prompt**, attach
+  the image in your own assistant too.
 - The model works through tools on a **draft**, not on your flow: it reads the step types and the
   catalog (data sources, lookup lists, connectors, tools, skills, models, document collections, REST
   APIs), adds, changes, connects and removes steps, and runs the designer's **Checklist**. It may not

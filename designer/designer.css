@@ -337,3 +337,6 @@
 .fcd .assist-needs .prob .btn { flex: none; }
 .fcd .setup-code { max-height: 320px; overflow: auto; font-size: 11.5px; white-space: pre; }
 .fcd .assist-drafted { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 7px 9px; margin: 0 0 10px; }
+.fcd .assist-thumb { position: relative; width: 84px; height: 64px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: #fff; }
+.fcd .assist-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.fcd .assist-thumb .x { position: absolute; top: 2px; right: 2px; background: var(--panel); border-radius: 50%; width: 20px; height: 20px; line-height: 18px; padding: 0; }

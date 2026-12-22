@@ -288,6 +288,35 @@ test('a model drafts a connector from the skeleton; the PL/SQL must be the whole
   assert.deepStrictEqual([t.ok, t.calls, t.draft.def.type], [true, 0, 'CONNECTOR']);
 });
 
+test('images: sent as content parts with the first request, read by the form rules, never repeated in the history', async () => {
+  const png = 'data:image/jpeg;base64,' + 'A'.repeat(4000);
+  const seen = [];
+  const r = await A.run({ request: 'Build the flow from the form in the image.', mode: 'new', catalog: CATALOG, check,
+    images: [{ name: 'leave-form.png', dataUrl: png }, { name: 'page2.png', dataUrl: png }, {}, { name: '3', dataUrl: png }, { name: '4', dataUrl: png }, { name: '5', dataUrl: png }],
+    callModel: scripted(BUILD, seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  const first = seen[0].messages[1];
+  assert.ok(Array.isArray(first.content));
+  assert.deepStrictEqual(first.content.map((p) => p.type), ['text', 'image_url', 'image_url', 'image_url', 'image_url'], 'at most 4 images; empty ones are dropped');
+  assert.strictEqual(first.content[0].text, 'Build the flow from the form in the image.');
+  assert.strictEqual(first.content[1].image_url.url, png);
+  const sys = seen[0].messages[0].content;
+  assert.ok(/image of a form or screen/.test(sys) && /radio buttons[\s\S]*choice with exactly those options/.test(sys) && /never copy personal data from the image/.test(sys));
+  // later calls still send the image (same conversation), but the result's history and round carry only its name
+  assert.ok(Array.isArray(seen[3].messages[1].content));
+  assert.ok(!JSON.stringify(r.history).includes('AAAA'), 'no image data in the history');
+  assert.strictEqual(r.round.request, 'Build the flow from the form in the image. (with 4 images: leave-form.png, page2.png, 3, 4)');
+  assert.ok(/with 4 images: leave-form\.png/.test(A.historyFrom([r.round])[0].content));
+  // without images the request stays plain text and the rules are left out
+  const seen2 = [];
+  await A.run({ request: 'x', mode: 'new', check, callModel: scripted([], seen2) });
+  assert.strictEqual(typeof seen2[0].messages[1].content, 'string');
+  assert.ok(!/image of a form/.test(seen2[0].messages[0].content));
+  // the prompt pack asks people to attach the images themselves
+  const pack = A.buildPromptPack({ request: 'Build it.', images: ['leave-form.png'], mode: 'new', catalog: {} });
+  assert.ok(/I attached an image of a form/.test(pack) && /\(The form is in the image I attached: leave-form\.png\.\)/.test(pack));
+});
+
 test('the system prompt for a change names the selected steps and has the flow without positions', () => {
   const p = A.systemPrompt({ mode: 'change', flow: { flowId: 'f', start: 'a', nodes: [{ id: 'a', type: 'end', text: 'Bye', ui: { x: 1, y: 2 } }] }, focus: ['a'], catalog: { connectors: null } });
   assert.ok(/CHANGING an existing flow/.test(p) && /selected these steps; change them, and others only where needed: a/.test(p));

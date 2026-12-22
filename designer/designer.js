@@ -4331,7 +4331,7 @@
   // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
   // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
   const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, needsDesc: {},
-    rounds: [], roundsFlow: null, drafts: {}, settingUp: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
+    rounds: [], roundsFlow: null, drafts: {}, settingUp: null, images: [] };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
   const lastRound = () => AS.rounds[AS.rounds.length - 1];
   function assistStartOver() { AS.rounds = []; AS.roundsFlow = null; AS.needsDesc = {}; }
   const ASSIST_EXAMPLES = [
@@ -4399,8 +4399,12 @@
     const ta = h('textarea', { class: 'in', rows: 6, placeholder: AS.mode === 'new' ? ASSIST_EXAMPLES[0] : 'Make the phone number optional, and send claims over 500 EUR to a manager first.' });
     ta.value = AS.request;
     ta.addEventListener('input', () => { AS.request = ta.value; });
+    ta.addEventListener('paste', (e) => {
+      const files = [...((e.clipboardData && e.clipboardData.items) || [])].filter((it) => it.kind === 'file' && /^image\//.test(it.type)).map((it) => it.getAsFile()).filter(Boolean);
+      if (files.length) { e.preventDefault(); addImages(files); }
+    });
     body.append(F(AS.review ? 'Ask for changes' : AS.mode === 'new' ? 'Describe the form' : 'What should change?', ta,
-      AS.mode === 'change' && sel1 ? 'The selected step, ' + sel1 + ', is the focus.' : null));
+      AS.mode === 'change' && sel1 ? 'The selected step, ' + sel1 + ', is the focus.' : null), imagesRow());
     if (AS.mode === 'new' && !AS.request) body.append(h('div', { class: 'rowx', style: 'flex-wrap:wrap' }, h('span', { class: 'hint', text: 'Examples:' }),
       ASSIST_EXAMPLES.map((ex, i) => h('button', { class: 'btn', text: ['Leave request', 'Equipment request', 'Visitor registration'][i], onclick: () => { AS.request = ex; renderAssist(); } }))));
 
@@ -4439,8 +4443,8 @@
 
   async function assistRun(focusId) {
     const A = window.FlowChatAssist;
-    const request = AS.request.trim();
-    if (!request) { toast('Describe what the assistant should do first.'); return; }
+    const request = AS.request.trim() || assistAskText(AS.mode);
+    if (!request) { toast('Describe what the assistant should do first, or attach an image of the form.'); return; }
     const prov = assistProviders().find((p) => p.id === AS.provider);
     if (!prov) return;
     if (AS.review) assistKeep(true);    // asking for changes builds on the draft on the canvas
@@ -4451,7 +4455,7 @@
     renderAssist();
     let first = true;
     const res = await A.run({
-      request, history: A.historyFrom(AS.rounds),
+      request, images: AS.images, history: A.historyFrom(AS.rounds),
       mode, flow: S.flow, focus: mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog(), schema: await assistSchema(), check: checkDraft,
       toolMode: prov.toolMode === 'json' ? 'json' : 'native', signal: AS.abort,
       callModel: (r) => {
@@ -4463,7 +4467,7 @@
     }).catch((e) => ({ ok: false, error: e.message, draft: null }));
     AS.running = false;
     if (res.error && !res.ok) AS.error = res.error + (res.draft && res.draft.nodes.length ? ' The draft so far is shown, so you can keep what is useful.' : '');
-    if (res.draft && res.draft.nodes.length) { AS.request = ''; assistShow(res); }
+    if (res.draft && res.draft.nodes.length) { AS.request = ''; AS.images = []; assistShow(res); }
     else renderAssist();
   }
 
@@ -4627,10 +4631,64 @@
     else fallbackCopy(text, done);
   }
 
+  // ---- images: a screenshot, photo or scan of a form, sent with the request (the model must read images).
+  const IMAGE_MAX_SIDE = 1600, IMAGE_MAX_BYTES = 1500000;
+  const assistAskText = (mode) => (AS.images.length ? (mode === 'new' ? 'Build the flow from the form in the image.' : 'Add what the form in the image has and this flow lacks.') : '');
+  // Shrinks the image in the browser (longest side 1600 px, JPEG) so a phone photo becomes a few hundred KB.
+  function readImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let side = IMAGE_MAX_SIDE, q = 0.85, out = '', w = 0, hh = 0;
+        for (let i = 0; i < 4; i++) {
+          const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+          w = Math.max(1, Math.round(img.naturalWidth * k)); hh = Math.max(1, Math.round(img.naturalHeight * k));
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = hh;
+          const g = cv.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh);     // transparent screenshots read better on white
+          g.drawImage(img, 0, 0, w, hh);
+          out = cv.toDataURL('image/jpeg', q);
+          if (out.length <= IMAGE_MAX_BYTES * 4 / 3) break;
+          side = Math.round(side * 0.8); q = Math.max(0.6, q - 0.1);
+        }
+        resolve({ name: file.name || 'pasted image', dataUrl: out, width: w, height: hh });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This image could not be read. Use PNG or JPEG.')); };
+      img.src = url;
+    });
+  }
+  async function addImages(files) {
+    const A = window.FlowChatAssist;
+    for (const f of files) {
+      if (AS.images.length >= A.MAX_IMAGES) { toast('At most ' + A.MAX_IMAGES + ' images.'); break; }
+      if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name || '')) { toast('PDFs are not read here: take a screenshot of each page and attach those.', 7000); continue; }
+      if (!/^image\//.test(f.type)) { toast('"' + (f.name || 'This file') + '" is not an image.'); continue; }
+      if (f.size > 25 * 1024 * 1024) { toast('"' + f.name + '" is over 25 MB.'); continue; }
+      try { AS.images.push(await readImage(f)); } catch (e) { toast(e.message, 6000); }
+    }
+    renderAssist();
+  }
+  function imagesRow() {
+    const fileIn = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true, 'aria-label': 'Attach images' });
+    fileIn.addEventListener('change', () => { addImages([...fileIn.files]); fileIn.value = ''; });
+    return h('div', { class: 'f assist-images' },
+      h('div', { class: 'rowx', style: 'flex-wrap:wrap' },
+        AS.images.map((im, i) => h('div', { class: 'assist-thumb', title: im.name + ' (' + im.width + '×' + im.height + ')' },
+          h('img', { src: im.dataUrl, alt: im.name }),
+          h('button', { class: 'x', text: '×', title: 'Remove ' + im.name, onclick: () => { AS.images.splice(i, 1); renderAssist(); } }))),
+        AS.images.length < window.FlowChatAssist.MAX_IMAGES ? h('button', { class: 'btn', text: AS.images.length ? '+ Another image' : 'Attach a screenshot or photo of a form', onclick: () => fileIn.click() }) : null,
+        fileIn),
+      h('div', { class: 'hint', text: (AS.images.length ? 'The model reads the fields from the image. ' : 'Or paste a screenshot into the box above (Ctrl+V). ') +
+        'Use a blank form: whatever is on the image is sent to the model. The model must be able to read images.' }));
+  }
+
   function assistCopyPrompt(focusId) {
-    const request = AS.request.trim();
-    if (!request) { toast('Describe what the assistant should do first.'); return; }
-    const text = window.FlowChatAssist.buildPromptPack({ request, mode: AS.mode, flow: S.flow, focus: AS.mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog() });
+    const request = AS.request.trim() || assistAskText(AS.mode);
+    if (!request) { toast('Describe what the assistant should do first, or attach an image of the form.'); return; }
+    if (AS.images.length) toast('Attach the same image' + (AS.images.length > 1 ? 's' : '') + ' in your assistant too.', 5000);
+    const text = window.FlowChatAssist.buildPromptPack({ request, images: AS.images.map((i) => i.name), mode: AS.mode, flow: S.flow, focus: AS.mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog() });
     const done = () => toast('Copied. Paste it into your assistant, then paste its answer below.', 4000);
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
     else fallbackCopy(text, done);

@@ -426,6 +426,29 @@
   }
 
   // ------------------------------------------------------------------------------------------- prompts
+  // How to read an attached screenshot, photo or scan of a form.
+  var IMAGE_RULES = [
+    '- The request has an image of a form or screen (a screenshot, a photo or a scan of a paper form). Build the flow from it:',
+    '  one Ask per field, in the order of the form, with the form\'s own labels (and its language). Pick the input from the field:',
+    '  date boxes -> date, amounts and counts -> number, e-mail -> email, a single checkbox -> yesno, radio buttons or a list of',
+    '  boxes to tick one -> choice with exactly those options, "tick all that apply" -> choice with multiple, a signature or',
+    '  attachment box -> file, a table with rows to fill in -> repeat with a field per column. A field marked * or "required" is',
+    '  required; others are optional (input.required false). Section headings can become short Message steps.',
+    '- Ignore anything already filled in (names, numbers, signatures): never copy personal data from the image into the flow.',
+    '- If part of the image cannot be read, build what you can and say what you skipped in the summary of finish.'
+  ].join('\n');
+  // The first user message: the request, with the images as OpenAI-style content parts.
+  function userContent(request, images) {
+    var text = String(request || '').slice(0, 8000);
+    if (!images || !images.length) return text;
+    return [{ type: 'text', text: text }].concat(images.slice(0, MAX_IMAGES).map(function (im) {
+      return { type: 'image_url', image_url: { url: im.dataUrl || im.url } };
+    }));
+  }
+  var MAX_IMAGES = 4;
+  var imageNote = function (images) {
+    return images && images.length ? ' (with ' + (images.length === 1 ? 'an image' : images.length + ' images') + ': ' + images.map(function (i) { return i.name || 'image'; }).join(', ') + ')' : '';
+  };
   function systemPrompt(o) {
     var types = Object.keys(STEP_TYPES).map(function (t) {
       return '- ' + t + ': ' + STEP_TYPES[t].desc + (STEP_TYPES[t].ports.length ? ' Ports: ' + STEP_TYPES[t].ports.join(', ') + '.' : '');
@@ -450,6 +473,7 @@
       '- Work in this order: add the steps, set flowId, name and start (set_flow), run check, fix every error, then finish.',
       o.mode === 'change' ? '- You are CHANGING an existing flow: keep what the request does not mention, and keep step ids that stay.' : '- You are creating a NEW flow from an empty draft.',
       o.focus && o.focus.length ? '- The person selected these steps; change them, and others only where needed: ' + o.focus.join(', ') : '',
+      o.images ? IMAGE_RULES : '',
       '',
       'Step types:', types,
       '',
@@ -500,8 +524,9 @@
     var native = opts.toolMode !== 'json';
     var limits = Object.assign({ maxCalls: 40, maxFinishRefusals: 3, maxNudges: 2 }, opts.limits || {});
     var progress = typeof opts.onProgress === 'function' ? opts.onProgress : function () {};
-    var sys = systemPrompt({ mode: mode, flow: before, focus: opts.focus, catalog: ctx.catalog }) + (native ? '' : jsonModeHelp());
-    var messages = [{ role: 'system', content: sys }].concat(opts.history || []).concat([{ role: 'user', content: String(opts.request || '').slice(0, 8000) }]);
+    var images = (opts.images || []).filter(function (i) { return i && (i.dataUrl || i.url); }).slice(0, MAX_IMAGES);
+    var sys = systemPrompt({ mode: mode, flow: before, focus: opts.focus, catalog: ctx.catalog, images: images.length }) + (native ? '' : jsonModeHelp());
+    var messages = [{ role: 'system', content: sys }].concat(opts.history || []).concat([{ role: 'user', content: userContent(opts.request, images) }]);
     var toolDefs = native ? TOOL_DEFS.map(function (t) { return { name: t.name, description: t.description, parameters: t.parameters }; }) : null;
     var usage = { prompt: 0, completion: 0 }, calls = 0, refusals = 0, nudges = 0, finished = null, actions = [], error = null;
 
@@ -570,8 +595,8 @@
       summary: finished ? finished.summary : '',
       needsSetup: needsSetup(draft, ctx.catalog, finished && finished.needsSetup),
       diff: diffFlows(before, draft), problems: problems, calls: calls, usage: usage, actions: actions,
-      history: messages.slice(1),   // the raw conversation (historyFrom(rounds) is what a follow-up should send)
-      round: { request: String(opts.request || '').slice(0, 4000), summary: finished ? finished.summary : '', actions: actions.slice(), ok: !!finished, error: error, outcome: '' }
+      history: messages.slice(1).map(function (m) { return Array.isArray(m.content) ? Object.assign({}, m, { content: String(opts.request || '') + imageNote(images) }) : m; }),   // the raw conversation (historyFrom(rounds) is what a follow-up should send)
+      round: { request: (String(opts.request || '') + imageNote(images)).slice(0, 4000), summary: finished ? finished.summary : '', actions: actions.slice(), ok: !!finished, error: error, outcome: '' }
     };
   }
 
@@ -920,13 +945,14 @@
     var ex = {};
     Object.keys(STEP_TYPES).forEach(function (t) { ex[t] = STEP_TYPES[t].example; });
     return [
-      systemPrompt({ mode: mode, flow: o.flow, focus: o.focus, catalog: o.catalog || {} })
+      systemPrompt({ mode: mode, flow: o.flow, focus: o.focus, catalog: o.catalog || {}, images: o.images && o.images.length })
+        .replace('- The request has an image of a form', '- I attached an image of a form')
         .replace(/You build or change the flow ONLY through the tools;\nthey edit a draft/, 'You answer with the whole flow as JSON;\nit becomes a draft')
         .replace(/- Call get_step_type[^\n]*\n/, '').replace(/- Work in this order:[^\n]*\n/, ''),
       '',
       'One example of each step type:', JSON.stringify(ex),
       '',
-      'The request:', String(o.request || ''),
+      'The request:', String(o.request || '') + (o.images && o.images.length ? '\n(The form is in the image' + (o.images.length > 1 ? 's' : '') + ' I attached: ' + o.images.map(function (i) { return i.name || i; }).join(', ') + '.)' : ''),
       '',
       'Answer with ONE JSON object in a ```json block and nothing after it:',
       '{"flow": {"flowId": "...", "version": 1, "name": "...", "start": "...", "piiSlots": [], "nodes": [ ...steps... ]},',
@@ -951,7 +977,7 @@
 
   return {
     STEP_TYPES: STEP_TYPES, TOOL_DEFS: TOOL_DEFS, KIND_LABEL: KIND_LABEL,
-    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom,
+    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom, MAX_IMAGES: MAX_IMAGES,
     slotSpecs: slotSpecs, connectorUsage: connectorUsage, plsqlConnector: plsqlConnector, setupTemplate: setupTemplate, setupScript: setupScript, draftSetup: draftSetup, SETUP_TOOLS: SETUP_TOOLS,
     buildPromptPack: buildPromptPack, parsePasted: parsePasted, systemPrompt: systemPrompt, firstJson: firstJson, portsOf: portsOf
   };
