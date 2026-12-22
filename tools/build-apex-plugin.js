@@ -19,11 +19,12 @@ const VERSION = '1.1.0';
 const DESIGNER = {
   out: 'apex/region_type_plugin_com_flowchat_designer.sql',
   name: 'COM.FLOWCHAT.DESIGNER', display: 'FlowChat Designer', idBase: 481516234200000,
-  css: ['designer.css'], js: ['flowchat-engine.js', 'flowchat.js', 'flowchat-package.js', 'flowchat-stats.js', 'sample-knowledge.js', 'designer.js'],
+  css: ['designer.css'], js: ['flowchat-engine.js', 'flowchat.js', 'flowchat-package.js', 'flowchat-stats.js', 'flowchat-assist.js', 'sample-knowledge.js', 'designer.js'],
   files: [
     ['widget/flowchat-engine.js', 'flowchat-engine.js', 'text/javascript'],
     ['widget/flowchat.js', 'flowchat.js', 'text/javascript'],
     ['designer/flowchat-package.js', 'flowchat-package.js', 'text/javascript'],
+    ['designer/flowchat-assist.js', 'flowchat-assist.js', 'text/javascript'],
     ['designer/flowchat-stats.js', 'flowchat-stats.js', 'text/javascript'],
     ['designer/sample-knowledge.js', 'sample-knowledge.js', 'text/javascript'],
     ['designer/designer.js', 'designer.js', 'text/javascript'],
@@ -36,7 +37,8 @@ const DESIGNER = {
     ['flows/update_application.json', 'update_application.json', 'application/json'],
     ['flows/update_application_public.json', 'update_application_public.json', 'application/json'],
     ['flows/trip_booking.json', 'trip_booking.json', 'application/json'],
-    ['flows/it_helpdesk.json', 'it_helpdesk.json', 'application/json']
+    ['flows/it_helpdesk.json', 'it_helpdesk.json', 'application/json'],
+    ['flows/flow.schema.json', 'flow.schema.json', 'application/json']
   ],
   help: [
     'Hosts the FlowChat flow designer. In Database mode it opens, saves and publishes flows in FC_FLOW_VERSIONS',

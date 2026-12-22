@@ -142,6 +142,38 @@ begin
 end;
 /
 
+-- Design assistant (the designer's Assistant tab): which models it may use, and a log of its model calls
+declare
+  l_n pls_integer;
+begin
+  select count(*) into l_n from user_tab_columns where table_name = 'FC_AI_PROVIDERS' and column_name = 'DESIGN_USE';
+  if l_n = 0 then
+    execute immediate q'[alter table fc_ai_providers add (design_use varchar2(1) default 'N' not null
+                           constraint fc_ai_providers_des_ck check (design_use in ('Y', 'N')))]';
+    dbms_output.put_line('FC_AI_PROVIDERS.DESIGN_USE added');
+  end if;
+  select count(*) into l_n from user_tables where table_name = 'FC_DESIGN_LOG';
+  if l_n = 0 then
+    execute immediate q'[
+      create table fc_design_log (
+        log_id            number generated always as identity,
+        logged_at         timestamp with time zone default systimestamp not null,
+        session_key       varchar2(100),
+        app_user          varchar2(255),
+        provider_id       varchar2(100),
+        prompt_tokens     number,
+        completion_tokens number,
+        request_text      varchar2(4000),
+        constraint fc_design_log_pk primary key (log_id)
+      )]';
+    execute immediate 'create index fc_design_log_ix on fc_design_log (logged_at)';
+    dbms_output.put_line('FC_DESIGN_LOG created');
+  end if;
+end;
+/
+
+comment on column fc_ai_providers.design_use is 'Y = the designer''s Assistant tab may use this model to draft flows. It is sent flow definitions and the catalog (ids, descriptions, field names), never business data';
+comment on table fc_design_log is 'One row per model call of the designer''s Assistant tab: who, which model, tokens, and the request on the first call of a session. Delete old rows as you like';
 comment on column fc_ai_providers.is_internal is 'Y = the model runs on your own servers: only such providers may be sent data-source records (Chat steps with data)';
 comment on column fc_ai_tools.title_template is 'SEARCH tools: the title of each card pick_record shows, e.g. {{last_name}}, {{first_name}} (default: the first three values)';
 comment on column fc_ai_tools.card is 'Read-only tools: how show_card lays out the result, JSON {title, layout: stats|facts|list|table, from, fields, itemTitle, itemSubtitle, badge, badgeStyles}. Null = no card';

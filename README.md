@@ -34,6 +34,7 @@ db/         install.sql              first-time install: runs 01..07, 09..12 in 
             upgrade_phase_i.sql      upgrades with the Chat step (FC_AI_PROVIDERS.IS_INTERNAL)
             upgrade_phase_j.sql      adds the knowledge base for Chat documents (23ai / 26ai: FC_KB tables, FC_KB, FC_KB_INGEST job)
             upgrade_phase_k.sql      Chat uploads (FC_KB.UPLOAD_JSON), totals (GROUPABLE / AGGREGATABLE, FC_DATA.SUMMARISE_ROWS), chat figures
+            upgrade_phase_l.sql      design assistant (FC_AI_PROVIDERS.DESIGN_USE, FC_DESIGN_LOG, FC_DESIGNER action aiDesign)
             26_kb_tables.sql         FC_KB_SETTINGS, FC_KB_COLLECTIONS, FC_KB_DOCUMENTS, FC_KB_CHUNKS (VECTOR)
             27_fc_kb.sql             package FC_KB: ingest (UTL_TO_TEXT, UTL_TO_CHUNKS, VECTOR_EMBEDDING), retrieve, Knowledge tab API
             28_kb_onnx_setup.sql     DBA guide: load an ONNX embedding model, set it, create the vector index
@@ -99,6 +100,7 @@ tests/      engine.test.js           node tests/engine.test.js
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
             expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
+            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup, changes, JSON mode, copy/paste)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -209,7 +211,7 @@ end;
 **Without the plugin** (a Static Content region and a page process):
 
 1. **Static Application Files:** upload `widget/flowchat-engine.js`, `widget/flowchat.js`,
-   `designer/flowchat-package.js`, `designer/flowchat-stats.js`, `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
+   `designer/flowchat-package.js`, `designer/flowchat-stats.js`, `designer/flowchat-assist.js`, `designer/designer.js` and `designer/designer.css`. Optionally upload `flows/loan_application.json`
    and `flows/update_application.json` too, so the Samples menu works.
 2. **Page > CSS > File URLs:** `#APP_FILES#designer.css`
 3. **Page > JavaScript > File URLs**, in this order:
@@ -218,6 +220,7 @@ end;
    #APP_FILES#flowchat.js
    #APP_FILES#flowchat-package.js
    #APP_FILES#flowchat-stats.js
+   #APP_FILES#flowchat-assist.js
    #APP_FILES#designer.js
    ```
 4. **A page-level Ajax Callback process** named `FC_DESIGNER` with the PL/SQL `fc_designer.ajax;`
@@ -1264,6 +1267,39 @@ Samples in the designer). It uses a provider registered as `corp_llm`.
 - **Cards:** on an existing install run `@upgrade_phase_h.sql`. It adds `FC_AI_TOOLS.CARD` and recompiles the
   packages. **FC_ENGINE doesn't compile without that column**, so run it (or `15_ai_tables.sql`) before
   `04_fc_engine.pkb`. `install.sql` includes it.
+
+### Design assistant (draft and change flows with an AI model)
+
+The designer's **Assistant** tab turns a description into a flow, or changes the flow on the canvas.
+
+- **Create a new flow:** describe the form ("A leave request: leave type, first day, number of days…").
+  **Change this flow:** say what should change. If a step is selected, the model focuses on it.
+- The model works through tools on a **draft**, not on your flow: it reads the step types and the
+  catalog (data sources, lookup lists, connectors, tools, skills, models, document collections, REST
+  APIs), adds, changes, connects and removes steps, and runs the designer's **Checklist**. It may not
+  finish while the Checklist has errors (after 3 refusals it stops and shows the draft as unfinished).
+- The draft then appears on the canvas: new steps are marked **NEW** (green), changed ones **CHANGED**
+  (amber), and the tab lists what was removed. **Keep** keeps it, **Discard** puts back the flow as it
+  was, and **Undo** still works after Keep. Ask for more changes in the same box. Nothing is saved
+  in the database or published until you do it yourself.
+- **Needs setup:** the assistant never creates connectors, lookup lists, data sources or other
+  registry entries. Ids it uses that are not registered are listed, with what the model thinks they
+  should do. In file mode the designer cannot check the registry, so it lists every id it uses.
+- **What the model sees:** the request, the flow definition, and the catalog: ids, descriptions and
+  field names. Never sample rows, answers or other business data.
+
+**In APEX:** each model call goes through `FC_DESIGNER` (action `aiDesign`) to a model in
+`FC_AI_PROVIDERS`, so the API key stays in the Web Credential. Only models an admin allowed may be
+used: **Admin › AI models › The designer may use it** (column `DESIGN_USE`). Each call is logged in
+`FC_DESIGN_LOG` (user, model, tokens, and the request). Models with Tool calling = JSON replies work
+too. On an existing install run `@upgrade_phase_l.sql`, then re-import the designer plug-in.
+
+**Without a model** (file mode, or no model allowed): open **Draft with any chat assistant**, press
+**Copy prompt**, paste it into the assistant your organisation allows, and paste its whole answer
+back. The designer reads the ```json block, checks it and shows it as a draft in the same way.
+
+The logic is in `designer/flowchat-assist.js` (tested by `tests/assist.test.js`); it does not
+depend on the designer, so another tool can drive it with its own `callModel` function.
 
 ### Understand step (one sentence fills several questions)
 
