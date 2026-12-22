@@ -597,6 +597,322 @@
     return out;
   }
 
+  // ------------------------------------------------------------------------------------------- setting up what is missing
+  // Needs setup lists ids the flow uses that are not registered. These helpers draft each one from how the flow uses
+  // it, for a person to review and save: a connector gets a PL/SQL function skeleton, a lookup list a query. Nothing
+  // here saves anything or runs SQL.
+
+  // The answers a flow collects: {slot: {label, kind, multiple, node}}.
+  function slotSpecs(flow) {
+    var out = {};
+    var add = function (slot, label, input, node) {
+      if (!slot || typeof slot !== 'string' || out[slot]) return;
+      out[slot] = { slot: slot, label: label || slot, kind: (input && input.kind) || 'text', multiple: !!(input && input.multiple), node: node.id };
+    };
+    (flow.nodes || []).forEach(function (n) {
+      if (!n) return;
+      if (n.type === 'ask') add(n.slot, n.label, n.input, n);
+      if (n.type === 'repeat') add(n.slot, n.label, { kind: 'list' }, n);
+      if (n.type === 'set') (n.assign || []).forEach(function (a) { if (a) add(a.slot, a.slot, { kind: 'text' }, n); });
+      if (n.type === 'agent' || n.type === 'understand') (n.fields || []).forEach(function (f) { if (f) add(f.slot, f.label, f.input, n); });
+    });
+    return out;
+  }
+  // Steps from which "to" can be reached (to's predecessors on some path), and steps reachable from "from".
+  function reachable(flow, from, backwards) {
+    var byId = {}, next = {}, prev = {};
+    (flow.nodes || []).forEach(function (n) { byId[n.id] = n; next[n.id] = []; prev[n.id] = prev[n.id] || []; });
+    (flow.nodes || []).forEach(function (n) { portsOf(n).forEach(function (p) { next[n.id].push(p[1]); (prev[p[1]] = prev[p[1]] || []).push(n.id); }); });
+    var seen = {}, todo = [from];
+    while (todo.length) {
+      var id = todo.pop();
+      ((backwards ? prev : next)[id] || []).forEach(function (t) { if (!seen[t]) { seen[t] = true; todo.push(t); } });
+    }
+    return seen;
+  }
+  // Slot names used in {{placeholders}} and conditions anywhere in the given steps.
+  function slotsUsed(nodes) {
+    var out = {};
+    nodes.forEach(function (n) {
+      String(JSON.stringify(n)).replace(/\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}/gi, function (m, s) { out[s] = true; return m; });
+      (n.branches || []).forEach(function (b) { if (b && b.when && b.when.slot) out[b.when.slot] = true; });
+    });
+    return Object.keys(out);
+  }
+  var ROLE_LABEL = { submit: 'Submit', lookup: 'Lookup', validator: 'server check', verify: 'Verify', email: 'Email', teams: 'Post to Teams' };
+  // How a flow uses a connector: {roles: [{node, role}], role (the main one), inputs: [slot specs], returns: [slot names], slot (validators)}.
+  function connectorUsage(flow, id) {
+    var specs = slotSpecs(flow), roles = [], slot = null;
+    (flow.nodes || []).forEach(function (n) {
+      if (!n) return;
+      if (n.connector === id && ROLE_LABEL[n.type]) roles.push({ node: n.id, role: n.type });
+      [n].concat(n.fields || []).forEach(function (x) {
+        (x && x.validators || []).forEach(function (v) { if (v && v.type === 'server' && v.connector === id) { roles.push({ node: n.id, role: 'validator' }); slot = slot || x.slot || null; } });
+      });
+    });
+    var main = (roles.filter(function (r) { return r.role === 'submit'; })[0] || roles.filter(function (r) { return r.role === 'lookup'; })[0] || roles[0] || { role: 'submit' });
+    var inputs = Object.keys(specs).map(function (k) { return specs[k]; }), returns = [];
+    if (main.node && (main.role === 'lookup' || main.role === 'submit')) {
+      var before = reachable(flow, main.node, true), after = reachable(flow, main.node, false), byId = {};
+      (flow.nodes || []).forEach(function (n) { byId[n.id] = n; });
+      if (main.role === 'lookup') inputs = inputs.filter(function (s) { return before[s.node] && s.node !== main.node; });
+      var laterNodes = Object.keys(after).map(function (k) { return byId[k]; }).filter(Boolean);
+      slotsUsed(laterNodes).forEach(function (s) { if (!specs[s] && s !== 'app_user' && returns.indexOf(s) < 0) returns.push(s); });
+      // a lookup may also prefill questions asked after it
+      if (main.role === 'lookup') laterNodes.forEach(function (n) { if (n.type === 'ask' && n.skipIfFilled && returns.indexOf(n.slot) < 0) returns.push(n.slot); });
+    }
+    return { roles: roles, role: main.role, node: main.node || null, inputs: inputs, returns: returns, slot: slot };
+  }
+
+  var ident = function (s, prefix) { return ((prefix || '') + String(s).toLowerCase().replace(/[^a-z0-9_]/g, '_')).slice(0, 30); };
+  var sqlStr = function (s) { return "'" + String(s === undefined || s === null ? '' : s).replace(/'/g, "''") + "'"; };
+  function plsqlVar(spec) {
+    var v = ident(spec.slot, 'l_'), k = spec.kind;
+    if (k === 'list' || spec.multiple) return { name: v, decl: 'json_array_t', read: v + ' := l_slots.get_array(' + sqlStr(spec.slot) + ');', note: 'a list' };
+    if (k === 'file') return { name: v, decl: 'json_object_t', read: v + ' := l_slots.get_object(' + sqlStr(spec.slot) + ');', note: '{id, name, size, mimeType}: read the content from FC_FILES by id' };
+    if (k === 'number') return { name: v, decl: 'number', read: v + ' := l_slots.get_number(' + sqlStr(spec.slot) + ');' };
+    if (k === 'date') return { name: v, decl: 'date', read: v + ' := to_date(l_slots.get_string(' + sqlStr(spec.slot) + "), 'YYYY-MM-DD');" };
+    if (k === 'yesno') return { name: v, decl: 'varchar2(1)', read: v + ' := l_slots.get_string(' + sqlStr(spec.slot) + ');', note: "'Y' or 'N'" };
+    return { name: v, decl: 'varchar2(4000)', read: v + ' := l_slots.get_string(' + sqlStr(spec.slot) + ');' };
+  }
+  // A PL/SQL function skeleton for a connector, in the shape FC_ENGINE calls: one CLOB of JSON in, one out.
+  // Values are read into variables first, so SQL statements only use variables (no function calls inside SQL).
+  function plsqlConnector(id, usage, description) {
+    usage = usage || { role: 'submit', inputs: [], returns: [], roles: [] };
+    var fn = ident(id), role = usage.role, L = [];
+    var used = usage.roles.length ? usage.roles.map(function (r) { return r.node + ' (' + ROLE_LABEL[r.role] + ')'; }).join(', ') : 'not used yet';
+    var inputs = role === 'validator' || role === 'verify' || role === 'email' || role === 'teams' ? [] : usage.inputs.slice(0, 60);
+    var vars = inputs.map(plsqlVar);
+    var w = Math.max.apply(null, [12].concat(vars.map(function (v) { return v.name.length + 1; })));
+    var pad = function (s) { while (s.length < w) s += ' '; return s; };
+    L.push('create or replace function ' + fn + ' (p_payload in clob) return clob is');
+    L.push('  -- FlowChat connector "' + id + '"' + (description ? ': ' + String(description).replace(/\s+/g, ' ').slice(0, 200) : ''));
+    L.push('  -- Used by: ' + used + '.');
+    L.push('  -- Gets {"slots": {the answers}, "context": {...}, "appUser", "sessionId", "flowId", "nodeId"' +
+      (role === 'validator' ? ', "slot", "value"' : role === 'verify' ? ', "channel", "to", "code", "ttlMinutes"' : role === 'email' ? ', "to", "cc", "subject", "body", "attachments"' : '') + '}.');
+    L.push('  -- Returns ' + ({ submit: '{"ok": true, "message", "slots": {values for the flow}} or {"ok": false, "message"}',
+      lookup: '{"found": true, "slots": {values that prefill answers}} or {"found": false}',
+      validator: '{"valid": true} or {"valid": false, "message"}' }[role] || '{"ok": true} or {"ok": false, "message"}') + '.');
+    L.push('  ' + pad('l_in') + 'json_object_t := json_object_t.parse(p_payload);');
+    L.push('  ' + pad('l_slots') + 'json_object_t;');
+    L.push('  ' + pad('l_out') + 'json_object_t := json_object_t();');
+    if (usage.returns.length) L.push('  ' + pad('l_ret') + 'json_object_t := json_object_t();');
+    L.push('  ' + pad('l_user') + 'varchar2(255);');
+    if (role === 'validator') L.push('  ' + pad('l_value') + 'varchar2(4000);');
+    vars.forEach(function (v) { L.push('  ' + pad(v.name) + v.decl + ';' + (v.note ? '   -- ' + v.note : '')); });
+    usage.returns.slice(0, 30).forEach(function (r) { L.push('  ' + pad(ident(r, 'r_')) + 'varchar2(4000);'); });
+    L.push('begin');
+    L.push("  l_slots := l_in.get_object('slots');");
+    L.push("  l_user  := l_in.get_string('appUser');");
+    if (role === 'validator') L.push("  l_value := l_in.get_string('value');   -- the answer to " + (usage.slot || 'the question') + ', not saved yet');
+    vars.forEach(function (v) { L.push('  ' + v.read); });
+    L.push('');
+    if (role === 'submit') {
+      L.push('  -- TODO: save the answers. Use the variables above in the SQL; call functions before it, into variables.');
+      L.push('  -- insert into my_table (' + vars.slice(0, 4).map(function (v) { return v.name.slice(2); }).concat(['created_by']).join(', ') + ')');
+      L.push('  -- values (' + vars.slice(0, 4).map(function (v) { return v.name; }).concat(['l_user']).join(', ') + ')' +
+        (usage.returns.length ? '\n  -- returning ' + usage.returns[0] + ' into ' + ident(usage.returns[0], 'r_') + ';' : ';'));
+    } else if (role === 'lookup') {
+      L.push('  -- TODO: find the record, e.g.');
+      L.push('  -- select ' + (usage.returns.length ? usage.returns.slice(0, 4).join(', ') : 'name') + ' into ' + (usage.returns.length ? usage.returns.slice(0, 4).map(function (r) { return ident(r, 'r_'); }).join(', ') : 'r_name') +
+        '\n  --   from my_table where ' + (vars[0] ? vars[0].name.slice(2) + ' = ' + vars[0].name : 'created_by = l_user') + ';');
+    } else if (role === 'validator') {
+      L.push("  -- TODO: check l_value, e.g. against a table. Put the result in a variable first, then decide.");
+    } else {
+      L.push('  -- TODO: do the work (' + (ROLE_LABEL[role] || role) + ').');
+    }
+    L.push('');
+    usage.returns.slice(0, 30).forEach(function (r) { L.push('  l_ret.put(' + sqlStr(r) + ', ' + ident(r, 'r_') + ');'); });
+    if (role === 'lookup') {
+      L.push("  l_out.put('found', true);");
+      if (usage.returns.length) L.push("  l_out.put('slots', l_ret);");
+    } else if (role === 'validator') {
+      L.push("  l_out.put('valid', true);");
+      L.push("  -- l_out.put('valid', false); l_out.put('message', 'That value is not accepted.');");
+    } else {
+      L.push("  l_out.put('ok', true);");
+      if (role === 'submit') L.push("  l_out.put('message', 'Saved.');");
+      if (usage.returns.length) L.push("  l_out.put('slots', l_ret);");
+    }
+    L.push('  return l_out.to_clob;');
+    if (role === 'lookup') {
+      L.push('exception');
+      L.push('  when no_data_found then');
+      L.push('    l_out := json_object_t();');
+      L.push("    l_out.put('found', false);");
+      L.push('    return l_out.to_clob;');
+    } else if (role !== 'validator') {
+      L.push('exception');
+      L.push('  when others then');
+      L.push('    -- log sqlerrm here if you need it; the person only sees the message');
+      L.push('    l_out := json_object_t();');
+      L.push("    l_out.put('ok', false);");
+      L.push("    l_out.put('message', " + sqlStr(role === 'submit' ? 'Sorry, it could not be saved. Please try again later.' : 'Sorry, that did not work.') + ');');
+      L.push('    return l_out.to_clob;');
+    }
+    L.push('end ' + fn + ';');
+    L.push('/');
+    return L.join('\n');
+  }
+
+  var humanize = function (id) { var s = String(id).replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
+  // A starting point for one Needs setup item, without a model: {kind, id, def (the editor's fields), plsql, note}.
+  function setupTemplate(item, flow) {
+    var d = item.description || '', out = { kind: item.kind, id: item.id, def: { id: item.id, description: d }, plsql: null, note: '' };
+    if (item.kind === 'connectors') {
+      var u = connectorUsage(flow, item.id);
+      out.usage = u;
+      out.def.target = ident(item.id);
+      out.def.description = d || (u.role === 'submit' ? 'Saves the answers of ' + (flow.name || flow.flowId || 'the flow') : humanize(item.id));
+      out.plsql = plsqlConnector(item.id, u, out.def.description);
+      out.note = 'Create the function in the parsing schema (fill in the TODO part), then save the connector.';
+    } else if (item.kind === 'lovs') {
+      out.def.type = 'SQL';
+      out.def.query = '';
+      out.def.description = d || humanize(item.id);
+      out.note = 'Pick a table to write the query, or type it: first column the saved value, second what people see.';
+    } else if (item.kind === 'tools') {
+      out.def.type = 'CONNECTOR';
+    } else if (item.kind === 'skills') {
+      out.def.name = humanize(item.id);
+      out.def.content = '';
+      out.note = 'Write the instructions the agent should follow.';
+    }
+    return out;
+  }
+
+  // One SQL*Plus / SQLcl script for the connectors and lookup lists in "drafts" (from setupTemplate or draftSetup).
+  // Other kinds are listed as comments: they need settings (credentials, tables) that are set in the designer.
+  function setupScript(drafts, flow) {
+    var L = ['-- Setup for flow ' + ((flow && flow.flowId) || '') + ': what the flow uses that is not registered yet.',
+      '-- Review it, fill in the TODO parts, then run it as the parsing schema.', 'set define off', ''];
+    (drafts || []).forEach(function (x) {
+      if (!x) return;
+      if (x.kind === 'connectors' && x.plsql) {
+        L.push('prompt == connector ' + x.id, x.plsql, '');
+        L.push('merge into fc_connectors c using (select ' + sqlStr(x.id) + ' connector_id from dual) s on (c.connector_id = s.connector_id)',
+          'when matched then update set c.connector_type = \'PLSQL\', c.target = ' + sqlStr(x.def.target || ident(x.id)) + ', c.description = ' + sqlStr(x.def.description),
+          'when not matched then insert (connector_id, connector_type, target, description, enabled)',
+          '  values (' + sqlStr(x.id) + ", 'PLSQL', " + sqlStr(x.def.target || ident(x.id)) + ', ' + sqlStr(x.def.description) + ", 'Y');", '');
+      } else if (x.kind === 'lovs' && x.def && x.def.query) {
+        L.push('prompt == lookup list ' + x.id,
+          'merge into fc_lovs l using (select ' + sqlStr(x.id) + ' lov_id from dual) s on (l.lov_id = s.lov_id)',
+          'when matched then update set l.lov_type = \'SQL\', l.query = q\'~' + x.def.query + '~\', l.description = ' + sqlStr(x.def.description),
+          'when not matched then insert (lov_id, lov_type, query, description, enabled)',
+          "  values (" + sqlStr(x.id) + ", 'SQL', q'~" + x.def.query + "~', " + sqlStr(x.def.description) + ", 'Y');", '');
+      } else {
+        L.push('-- ' + (KIND_LABEL[x.kind] || x.kind) + ' ' + x.id + ': set it up in the designer' + (x.kind === 'lovs' ? ' (no query yet)' : '') + '.', '');
+      }
+    });
+    L.push('commit;');
+    return L.join('\n');
+  }
+
+  var SETUP_TOOLS = [
+    { name: 'list_tables', description: 'Tables and views in the schema whose name contains "filter" (all when empty).', parameters: { type: 'object', properties: { filter: { type: 'string' } } } },
+    { name: 'describe_table', description: 'The columns (name, data type, nullable) and primary key of a table or view.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+    { name: 'answer', description: 'Your draft. For a lookup list: {"description", "query"}. For a connector: {"description", "plsql"} (the whole function).',
+      parameters: { type: 'object', properties: { description: { type: 'string' }, query: { type: 'string' }, plsql: { type: 'string' } } } }
+  ];
+  function setupPrompt(item, flow, tpl) {
+    var specs = slotSpecs(flow);
+    var lines = ['You help set up something a FlowChat flow uses (Oracle APEX, Oracle Database). A person reviews your draft before anything is saved.',
+      'Flow: ' + (flow.name || flow.flowId || '') + '. It asks: ' + Object.keys(specs).map(function (k) { return k + ' (' + specs[k].kind + (specs[k].label && specs[k].label !== k ? ', "' + specs[k].label + '"' : '') + ')'; }).join(', ') + '.',
+      'Use list_tables and describe_table to find the right table, then call answer once. Use only tables and columns that exist; if nothing fits, say so in the description and keep TODO comments.'];
+    if (item.kind === 'lovs') {
+      var askers = (flow.nodes || []).filter(function (n) { return n && n.input && n.input.optionsFrom === item.id; }).map(function (n) { return n.id + ' ("' + (n.prompt || '') + '")'; });
+      lines.push('Draft the lookup list "' + item.id + '"' + (item.description ? ' (' + item.description + ')' : '') + ', used by: ' + askers.join(', ') + '.',
+        'The query: SELECT with two columns, first the value that is saved, second the text people see; ORDER BY the second. No semicolon. ' +
+        ':NAME binds an earlier answer (e.g. :COUNTRY) and :APP_USER the signed-in user; use them only when the list depends on them.');
+    } else {
+      lines.push('Draft the connector "' + item.id + '"' + (item.description ? ' (' + item.description + ')' : '') + '. Start from this skeleton and fill in the TODO part with real SQL on the tables you found:',
+        tpl.plsql,
+        'Rules: keep the function name, the parameter and the JSON it returns. Read every value into a variable before a SQL statement; never call functions or methods ' +
+        '(json_object_t, to_date, your own) inside SQL statements. Declare every variable. No COMMIT (FlowChat commits). End with "end <name>;" and a line with "/".');
+    }
+    return lines.join('\n');
+  }
+
+  // Asks a model to draft one item (lookup lists and connectors) with read-only schema tools.
+  // opts: {item, flow, callModel, toolMode, listTables(filter) -> [{name}], describeTable(name) -> {columns, pk}, limits: {maxCalls}, signal}
+  // -> {ok, error, draft: setupTemplate plus the model's query / plsql, calls, usage}
+  async function draftSetup(opts) {
+    var item = opts.item, flow = opts.flow || { nodes: [] }, tpl = setupTemplate(item, flow);
+    if (item.kind !== 'lovs' && item.kind !== 'connectors') return { ok: true, draft: tpl, calls: 0, usage: { prompt: 0, completion: 0 } };
+    var native = opts.toolMode !== 'json', maxCalls = (opts.limits && opts.limits.maxCalls) || 10;
+    var sys = setupPrompt(item, flow, tpl) + (native ? '' : '\n\nReply with exactly ONE JSON object per message and nothing else: {"tool": "<name>", "args": {...}}. Tools:\n' +
+      SETUP_TOOLS.map(function (t) { return '- ' + t.name + ': ' + t.description + ' Arguments: ' + JSON.stringify(t.parameters.properties); }).join('\n'));
+    var messages = [{ role: 'system', content: sys }, { role: 'user', content: 'Draft ' + KIND_LABEL[item.kind].toLowerCase() + ' "' + item.id + '".' }];
+    var usage = { prompt: 0, completion: 0 }, calls = 0, nudges = 0, answer = null, error = null;
+    var exec = async function (name, a) {
+      a = a || {};
+      if (name === 'list_tables') {
+        var f = String(a.filter || '').toUpperCase();
+        var ts = (await opts.listTables(f)) || [];
+        return { tables: ts.map(function (t) { return t.name || t; }).filter(function (n) { return !f || String(n).indexOf(f) >= 0; }).slice(0, 200) };
+      }
+      if (name === 'describe_table') {
+        var d = await opts.describeTable(String(a.name || '').toUpperCase());
+        return { name: d.name, pk: d.pk, columns: (d.columns || []).map(function (c) { return { column: c.column, type: c.dataType, nullable: c.nullable }; }) };
+      }
+      if (name === 'answer') {
+        if (item.kind === 'lovs') {
+          var q = String(a.query || '').trim().replace(/;\s*$/, '');
+          if (!/^(select|with)\b/i.test(q)) return { error: 'The query must be a SELECT.' };
+          answer = { description: a.description, query: q };
+        } else {
+          var p = String(a.plsql || '').trim();
+          if (!new RegExp('^create\\s+or\\s+replace\\s+function\\s+' + tpl.def.target + '\\b', 'i').test(p)) return { error: 'The plsql must be the whole function, starting with "create or replace function ' + tpl.def.target + '".' };
+          if (!/\n\/\s*$/.test(p)) p += '\n/';
+          answer = { description: a.description, plsql: p };
+        }
+        return { ok: true };
+      }
+      return { error: 'There is no tool "' + name + '".' };
+    };
+    while (!answer && calls < maxCalls) {
+      if (opts.signal && opts.signal.aborted) { error = 'Stopped.'; break; }
+      calls++;
+      var resp;
+      try { resp = (await opts.callModel({ messages: messages, tools: native ? SETUP_TOOLS : null, toolMode: native ? 'native' : 'json' })) || {}; }
+      catch (e) { error = 'The model call failed: ' + (e && e.message || e); break; }
+      if (resp.usage) { usage.prompt += +resp.usage.prompt_tokens || 0; usage.completion += +resp.usage.completion_tokens || 0; }
+      var tcs = [];
+      if (native) {
+        (resp.tool_calls || []).forEach(function (tc, i) {
+          var f = tc && tc.function || {}, args = f.arguments;
+          if (typeof args === 'string') { try { args = args.trim() ? JSON.parse(args) : {}; } catch (e) { args = {}; } }
+          tcs.push({ id: tc.id || 's' + calls + '_' + i, name: f.name, args: args || {} });
+        });
+        messages.push({ role: 'assistant', content: resp.content || null, tool_calls: tcs.length ? tcs.map(function (t) { return { id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.args) } }; }) : undefined });
+      } else {
+        var j = firstJson(resp.content);
+        messages.push({ role: 'assistant', content: String(resp.content || '') });
+        if (j && j.tool) tcs.push({ name: String(j.tool), args: isObj(j.args) ? j.args : {} });
+      }
+      if (!tcs.length) {
+        if (++nudges > 2) { error = 'The model stopped without an answer.'; break; }
+        messages.push({ role: 'user', content: native ? 'Use the tools, then call answer.' : 'Reply with one JSON object only: {"tool": "<name>", "args": {...}}.' });
+        continue;
+      }
+      for (var i = 0; i < tcs.length; i++) {
+        var res;
+        try { res = await exec(tcs[i].name, tcs[i].args); } catch (e) { res = { error: String(e && e.message || e) }; }
+        if (native) messages.push({ role: 'tool', tool_call_id: tcs[i].id, content: short(res, 8000) });
+        else messages.push({ role: 'user', content: 'Result of ' + tcs[i].name + ': ' + short(res, 8000) });
+      }
+    }
+    if (!answer && !error) error = 'The model used all ' + maxCalls + ' calls without an answer.';
+    var draft = clone(tpl);
+    if (answer) {
+      if (answer.description) draft.def.description = String(answer.description).slice(0, 4000);
+      if (answer.query) draft.def.query = answer.query;
+      if (answer.plsql) draft.plsql = answer.plsql;
+      draft.byModel = true;
+    }
+    return { ok: !!answer, error: error, draft: draft, calls: calls, usage: usage };
+  }
+
   // ------------------------------------------------------------------------------------------- without a model
   // One text to paste into any chat assistant; it answers with the whole flow, which parsePasted reads back.
   function buildPromptPack(o) {
@@ -636,6 +952,7 @@
   return {
     STEP_TYPES: STEP_TYPES, TOOL_DEFS: TOOL_DEFS, KIND_LABEL: KIND_LABEL,
     run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom,
+    slotSpecs: slotSpecs, connectorUsage: connectorUsage, plsqlConnector: plsqlConnector, setupTemplate: setupTemplate, setupScript: setupScript, draftSetup: draftSetup, SETUP_TOOLS: SETUP_TOOLS,
     buildPromptPack: buildPromptPack, parsePasted: parsePasted, systemPrompt: systemPrompt, firstJson: firstJson, portsOf: portsOf
   };
 }));

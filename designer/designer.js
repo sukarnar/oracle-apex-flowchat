@@ -4331,7 +4331,7 @@
   // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
   // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
   const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, needsDesc: {},
-    rounds: [], roundsFlow: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
+    rounds: [], roundsFlow: null, drafts: {}, settingUp: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
   const lastRound = () => AS.rounds[AS.rounds.length - 1];
   function assistStartOver() { AS.rounds = []; AS.roundsFlow = null; AS.needsDesc = {}; }
   const ASSIST_EXAMPLES = [
@@ -4388,6 +4388,7 @@
         'You then see what it added and changed, and keep it or discard it. Nothing is published.' }));
 
     if (AS.review) { body.append(assistReviewCard()); }
+    else { const needs = assistNeeds(); if (needs.length) body.append(needsSection(needs)); }
 
     const sel1 = S.sel && S.sel.kind === 'node' && byId(S.sel.id) ? S.sel.id : null;
     body.append(F('What to do', sel([['new', 'Create a new flow'], ['change', 'Change this flow']], AS.mode, (v) => { AS.mode = v; renderAssist(); })));
@@ -4516,12 +4517,8 @@
     if (d.settings.length && r.mode !== 'new') card.append(h('p', { class: 'hint', text: 'Flow settings changed: ' + d.settings.join(', ') }));
     card.append(errs.length ? h('div', { class: 'prob error', onclick: () => setTab('check'), text: errs.length + ' Checklist error(s) are left. Open the Checklist to fix them.' })
       : h('div', { class: 'allgood', text: 'The Checklist finds no errors' + (warns ? ' (' + warns + ' warning' + (warns > 1 ? 's' : '') + ').' : '.') }));
-    if (r.needsSetup.length) {
-      card.append(h('h4', { class: 'sub', text: 'Needs setup before it runs' }));
-      r.needsSetup.forEach((x) => card.append(h('div', { class: 'prob warning', onclick: () => { if (x.usedBy[0] && byId(x.usedBy[0])) { select({ kind: 'node', id: x.usedBy[0] }); centerOn(x.usedBy[0]); } } },
-        h('span', null, h('b', { text: x.label + ' ' + x.id }), ': ' + (x.description || (x.checked ? 'not registered yet.' : 'make sure it exists (the designer cannot check it here).'))),
-        h('span', { class: 'where', text: x.usedBy.join(', ') }))));
-    }
+    const needs = assistNeeds();
+    if (needs.length) card.append(needsSection(needs));
     if (r.usage && (r.usage.prompt || r.usage.completion)) card.append(h('p', { class: 'hint', text: r.calls + ' model call(s), ' + r.usage.prompt + ' prompt and ' + r.usage.completion + ' reply tokens.' }));
     card.append(h('div', { class: 'actions' },
       h('button', { class: 'btn primary', text: 'Keep', onclick: () => assistKeep() }),
@@ -4551,6 +4548,83 @@
     save();
     renderAssist();
     toast('Discarded the draft.');
+  }
+
+  // ---- Needs setup: draft what the flow uses but is not registered, for a person to review and save.
+  function assistNeeds() {
+    const A = window.FlowChatAssist;
+    const list = A.needsSetup(S.flow, assistCatalog(), []);
+    list.forEach((x) => { const d = AS.needsDesc[x.kind + ':' + x.id]; if (d) x.description = d; });
+    return list;
+  }
+  const SETUP_HOW = { connectors: 'Drafts the PL/SQL function and opens the connector form', lovs: 'Drafts the query and opens the lookup list form',
+    sources: 'Adds it on the Data tab, where you pick the table', collections: 'Opens the Knowledge tab', tools: 'Opens the agent tool form',
+    skills: 'Opens the agent skill form', endpoints: 'Opens the REST API form (admin)', providers: 'Opens the AI model form (admin)' };
+  function needsSection(items) {
+    const box = h('div', { class: 'assist-needs' }, h('h4', { class: 'sub', text: 'Needs setup before it runs' }));
+    items.forEach((x) => {
+      const busy = AS.settingUp === x.kind + ':' + x.id;
+      box.append(h('div', { class: 'prob warning', onclick: () => { if (x.usedBy[0] && byId(x.usedBy[0])) { select({ kind: 'node', id: x.usedBy[0] }); centerOn(x.usedBy[0]); } } },
+        h('span', null, h('b', { text: x.label + ' ' + x.id }), ': ' + (x.description || (x.checked ? 'not registered yet.' : 'make sure it exists (the designer cannot check it here).')),
+          h('span', { class: 'where', text: ' · ' + x.usedBy.join(', ') })),
+        h('button', { class: 'btn', text: busy ? 'Drafting…' : 'Set up', disabled: !!AS.settingUp, title: BACKEND ? SETUP_HOW[x.kind] || '' : 'Shows a draft to register it',
+          onclick: (e) => { e.stopPropagation(); assistSetup(x); } })));
+    });
+    if (items.some((x) => x.kind === 'connectors' || x.kind === 'lovs')) box.append(h('div', { class: 'actions' },
+      h('button', { class: 'btn', text: 'Download setup script', title: 'One SQL script with the connector functions and registrations, for a developer or DBA',
+        onclick: () => {
+          const A = window.FlowChatAssist;
+          const drafts = items.map((x) => AS.drafts[x.kind + ':' + x.id] || A.setupTemplate(x, S.flow));
+          download((S.flow.flowId || 'flow') + '_setup.sql', A.setupScript(drafts, S.flow), 'text/plain');
+        } })));
+    return box;
+  }
+  async function assistSetup(x) {
+    const A = window.FlowChatAssist, key = x.kind + ':' + x.id;
+    if (x.kind === 'sources') {
+      const cat = catalog();
+      if (!cat[x.id]) cat[x.id] = { objectName: '', keyColumn: 'id', versionColumn: '', rowFilter: '', description: x.description || '',
+        fields: [{ field: 'id', column: 'ID', type: 'NUMBER', searchable: true, ops: 'eq', updatable: false }], sampleRows: [] };
+      S.dataSel = x.id;
+      if (BACKEND) dataKind = 'sources';
+      catalogChanged(true);
+      setTab('data');
+      toast('Pick the table or view for "' + x.id + '" and its fields' + (BACKEND ? ', then save it to the database.' : '.'), 6000);
+      return;
+    }
+    if (x.kind === 'collections') { setTab('knowledge'); toast('Create the collection "' + x.id + '" here and add its documents.', 6000); return; }
+    let draft = A.setupTemplate(x, S.flow);
+    const prov = assistProviders().find((p) => p.id === AS.provider) || assistProviders()[0];
+    if (BACKEND && prov && (x.kind === 'connectors' || x.kind === 'lovs')) {
+      AS.settingUp = key; renderAssist();
+      AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+      const r = await A.draftSetup({ item: x, flow: S.flow, toolMode: prov.toolMode === 'json' ? 'json' : 'native',
+        callModel: (req) => BACKEND.call('aiDesign', { provider: prov.id, messages: req.messages, tools: req.tools, session: AS.session, request: 'Set up ' + key }),
+        listTables: (filter) => BACKEND.call('listTables', { filter }), describeTable: (name) => BACKEND.call('describeTable', { name })
+      }).catch((e) => ({ ok: false, error: e.message, draft }));
+      AS.settingUp = null;
+      if (r.ok) draft = r.draft;
+      else toast('The model could not draft it (' + r.error + '). Here is a starting point instead.', 7000);
+      renderAssist();
+    }
+    AS.drafts[key] = draft;
+    if (!BACKEND || !META[x.kind]) { setupPreview(draft); return; }
+    metaDialog(x.kind, null, () => { renderAssist(); renderCheck(); renderCanvas(); }, Object.assign({}, draft.def, { _plsql: draft.plsql, _note: draft.note, _byModel: !!draft.byModel }));
+  }
+  // Without the database: the draft to hand to whoever registers it.
+  function setupPreview(draft) {
+    const A = window.FlowChatAssist;
+    const text = draft.kind === 'connectors' || (draft.kind === 'lovs' && draft.def.query) ? A.setupScript([draft], S.flow)
+      : JSON.stringify(draft.def, null, 2);
+    const d = modal((A.KIND_LABEL[draft.kind] || draft.kind) + ' ' + draft.id, { width: '720px' });
+    d.body.append(h('p', { class: 'hint', text: (draft.note ? draft.note + ' ' : '') + 'Register it in the database (Admin or Data tab of the designer in APEX), or run this script there.' }),
+      h('pre', { class: 'state setup-code', text: text }));
+    d.foot.append(h('button', { class: 'btn', text: 'Copy', onclick: () => copyText(text, 'Copied.') }), h('button', { class: 'btn primary', text: 'Close', onclick: d.close }));
+  }
+  function copyText(text, msg) {
+    const done = () => toast(msg || 'Copied.');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    else fallbackCopy(text, done);
   }
 
   function assistCopyPrompt(focusId) {
@@ -5375,13 +5449,13 @@
     return out;
   }
   // onSaved(id) runs after a save (a step selects the definition it just created).
-  async function metaDialog(kind, id, onSaved) {
+  async function metaDialog(kind, id, onSaved, prefill) {
     let row = null;
     if (id) {
       try { row = (await BACKEND.call('listMeta'))[kind].find((r) => r.id === id); } catch (e) { toast(metaError(e), 9000); return; }
       if (!row) { toast('"' + id + '" is not in the database.'); return; }
     }
-    const c = Object.assign({ enabled: true }, clone(row || {}));
+    const c = Object.assign({ enabled: true }, clone(row || {}), row ? {} : clone(prefill || {}));
     const d = modal((row ? 'Edit ' : 'New ') + META[kind].one + (row ? ': ' + id : ''), { width: '720px', keep: true });
     const err = h('div', { class: 'prob error', role: 'alert', hidden: true });
     const inp = (key, o) => {
@@ -5392,6 +5466,7 @@
       el.addEventListener('input', () => { c[key] = el.value; if (o.on) o.on(); });
       return el;
     };
+    if (!row && c._note) d.body.append(h('p', { class: 'hint assist-drafted', text: (c._byModel ? 'Drafted by the assistant: check it before you save. ' : 'Filled in from the flow. ') + c._note }));
     if (!row) d.body.append(F('Id', inp('id', { mono: true, ph: { lovs: 'departments', tools: 'get_leave_balance', skills: 'leave_policy', connectors: 'create_request', endpoints: 'hr_api', providers: 'corp_llm' }[kind] }), "Lowercase letters, digits and _. It can't be changed later."));
     const env = { isNew: !row, id: () => (row ? id : String(c.id || '').trim() || 'new_definition') };
     const read = { lovs: lovForm, tools: toolForm, skills: skillForm, connectors: connectorForm, endpoints: endpointForm, providers: providerForm }[kind](d.body, c, inp, !!row, env);
@@ -5591,7 +5666,12 @@
     pl.value = JSON.stringify({ slots: {}, context: {}, appUser: (window.apex && apex.env && apex.env.APP_USER) || 'TEST_USER' }, null, 2);
     body.append(F('Description', inp('description', { ph: 'Creates the leave request' })),
       F(rest ? 'Address' : 'PL/SQL function', inp('target', { mono: true, ph: 'my_package.create_request' }), rest ? 'Receives the payload as a POST.' : 'Takes one CLOB of JSON and returns a CLOB of JSON.'));
-    if (!rest) body.append(h('details', { class: 'f' }, h('summary', { text: 'Example function' }), h('pre', { class: 'state', text:
+    if (!rest && c._plsql) {
+      const code = h('pre', { class: 'state setup-code', text: c._plsql });
+      body.append(h('div', { class: 'f' }, h('label', { text: 'Function to create' }), code,
+        h('div', { class: 'rowx' }, h('button', { class: 'btn', text: 'Copy', onclick: () => copyText(c._plsql, 'Copied the function.') }),
+          h('span', { class: 'hint', text: 'Run it in SQL Workshop or SQLcl as the parsing schema, after filling in the TODO part. The designer does not create functions.' }))));
+    } else if (!rest) body.append(h('details', { class: 'f' }, h('summary', { text: 'Example function' }), h('pre', { class: 'state', text:
       'create or replace function create_request (p_payload in clob) return clob is\n  l_in  json_object_t := json_object_t.parse(p_payload);\n  l_out json_object_t := json_object_t();\nbegin\n' +
       "  -- answers so far: l_in.get_object('slots').get_string('email')\n  l_out.put('ok', true);\n  return l_out.to_clob;\nend;" })));
     env.def = def;
