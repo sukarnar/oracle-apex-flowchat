@@ -180,24 +180,48 @@
     });
     return out;
   }
-  // New steps in a changed flow go below the step that leads to them, so the rest of the canvas keeps its layout.
+  // New steps in a changed flow go below the step that leads to them. When that spot holds a step further down the
+  // same path (a step inserted between two others), everything from that row down moves one row lower, so the path
+  // stays a straight line. When it holds a step of another path, the new step goes to the right instead.
   // Returns how many steps are still without a position (the designer then lays out the whole flow).
-  function placeNewSteps(draft) {
-    var byId = {}, left = 0, taken = {};
-    draft.nodes.forEach(function (n) { byId[n.id] = n; if (n.ui) taken[Math.round(n.ui.x) + ',' + Math.round(n.ui.y)] = true; });
+  var ROW = 155, COL = 300;
+  function placeNewSteps(draft, o) {
+    var row = (o && o.row) || ROW, col = (o && o.col) || COL;
+    var byId = {}, left = 0;
+    draft.nodes.forEach(function (n) { byId[n.id] = n; });
+    var placed = function (n) { return n && n.ui && typeof n.ui.x === 'number' && typeof n.ui.y === 'number'; };
+    var near = function (a, b) { return Math.abs(a - b) < 40; };
+    var at = function (x, y, except) { return draft.nodes.filter(function (m) { return m !== except && placed(m) && near(m.ui.x, x) && near(m.ui.y, y); })[0]; };
+    var reaches = function (from, to) {             // is "to" further down a path that starts at "from"?
+      var seen = {}, todo = [from.id];
+      while (todo.length) {
+        var id = todo.pop();
+        if (seen[id]) continue;
+        seen[id] = true;
+        if (id === to.id && id !== from.id) return true;
+        var m = byId[id];
+        if (m) portsOf(m).forEach(function (t) { if (!seen[t[1]] || t[1] === to.id) todo.push(t[1]); });
+      }
+      return false;
+    };
     for (var pass = 0; pass < draft.nodes.length; pass++) {
       var moved = false;
       draft.nodes.forEach(function (n) {
-        if (n.ui && typeof n.ui.x === 'number') return;
-        var from = draft.nodes.filter(function (p) { return p.ui && portsOf(p).some(function (t) { return t[1] === n.id; }); })[0];
+        if (placed(n)) return;
+        var from = draft.nodes.filter(function (p) { return placed(p) && portsOf(p).some(function (t) { return t[1] === n.id; }); })[0];
         if (!from) return;
-        var x = from.ui.x, y = from.ui.y + 155;
-        while (taken[Math.round(x) + ',' + Math.round(y)]) x += 300;
-        n.ui = { x: x, y: y }; taken[Math.round(x) + ',' + Math.round(y)] = true; moved = true;
+        var x = from.ui.x, y = from.ui.y + row, there = at(x, y, n);
+        if (there && reaches(n, there)) {
+          draft.nodes.forEach(function (m) { if (placed(m) && m.ui.y >= y - 39) m.ui = { x: m.ui.x, y: m.ui.y + row }; });
+        } else {
+          while (at(x, y, n)) x += col;
+        }
+        n.ui = { x: x, y: y };
+        moved = true;
       });
       if (!moved) break;
     }
-    draft.nodes.forEach(function (n) { if (!n.ui || typeof n.ui.x !== 'number') left++; });
+    draft.nodes.forEach(function (n) { if (!placed(n)) left++; });
     return left;
   }
 
@@ -391,7 +415,7 @@
       case 'get_step_type': return 'Read how ' + args.type + ' steps work';
       case 'get_flow': return 'Read the draft';
       case 'add_step': return 'Added ' + ((args.step || {}).type || 'a') + ' step ' + ((res && res.id) || (args.step || {}).id || '');
-      case 'update_step': return 'Changed ' + args.id;
+      case 'update_step': return 'Changed ' + args.id + ' (' + Object.keys(args.changes || {}).concat((args.remove || []).map(function (k) { return 'removed ' + k; })).join(', ') + ')';
       case 'remove_step': return 'Removed ' + args.id;
       case 'connect': return args.to ? 'Connected ' + args.from + ' ' + args.port + ' → ' + args.to : 'Cleared ' + args.from + ' ' + args.port;
       case 'set_flow': return 'Set ' + Object.keys(args).join(', ');
@@ -546,8 +570,31 @@
       summary: finished ? finished.summary : '',
       needsSetup: needsSetup(draft, ctx.catalog, finished && finished.needsSetup),
       diff: diffFlows(before, draft), problems: problems, calls: calls, usage: usage, actions: actions,
-      history: messages.slice(1)   // for a follow-up request in the same conversation
+      history: messages.slice(1),   // the raw conversation (historyFrom(rounds) is what a follow-up should send)
+      round: { request: String(opts.request || '').slice(0, 4000), summary: finished ? finished.summary : '', actions: actions.slice(), ok: !!finished, error: error, outcome: '' }
     };
+  }
+
+  // A follow-up request ("make that optional") needs to know what was asked and done before. The raw tool messages
+  // are long, tied to one tool mode and partly stale (the flow in the system prompt is always the current one), so each
+  // earlier round becomes a short pair: what the person asked, and what the assistant did and said.
+  // rounds: [{request, summary, actions: [lines], ok, error, outcome: "kept" | "discarded" | "" }], oldest first.
+  function historyFrom(rounds, o) {
+    o = o || {};
+    var keep = o.maxRounds || 6, maxActions = o.maxActions || 30, out = [];
+    (rounds || []).slice(-keep).forEach(function (r) {
+      if (!r || !r.request) return;
+      out.push({ role: 'user', content: String(r.request).slice(0, 4000) });
+      var acts = (r.actions || []).filter(function (a) { return !/^(Read|Looked up|Checklist|Ran the Checklist|Retry needed|Finished)/.test(a); });
+      var lines = [r.ok ? (r.summary || 'Done.') : 'I did not finish' + (r.error ? ': ' + r.error : '.')];
+      if (acts.length) lines.push('What I did:\n- ' + acts.slice(0, maxActions).join('\n- ') + (acts.length > maxActions ? '\n- ... and ' + (acts.length - maxActions) + ' more' : ''));
+      if (r.outcome === 'discarded') lines.push('(The person discarded this draft, so the flow went back to how it was before it.)');
+      if (r.outcome === 'kept') lines.push('(The person kept this draft.)');
+      out.push({ role: 'assistant', content: lines.join('\n\n').slice(0, 6000) });
+    });
+    if (out.length) out.push({ role: 'user', content: 'That was earlier in this conversation. The flow in the system prompt is the flow as it is now: it includes what was kept, and the person may have edited it by hand since. Change it from there.' },
+      { role: 'assistant', content: 'Understood. What should I change?' });
+    return out;
   }
 
   // ------------------------------------------------------------------------------------------- without a model
@@ -588,7 +635,7 @@
 
   return {
     STEP_TYPES: STEP_TYPES, TOOL_DEFS: TOOL_DEFS, KIND_LABEL: KIND_LABEL,
-    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps,
+    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom,
     buildPromptPack: buildPromptPack, parsePasted: parsePasted, systemPrompt: systemPrompt, firstJson: firstJson, portsOf: portsOf
   };
 }));

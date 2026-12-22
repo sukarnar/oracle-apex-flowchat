@@ -405,7 +405,10 @@
       if (!prov || prov.enabled === false || !prov.designUse) fail('forbidden', 'The AI model "' + p.provider + '" may not be used by the designer. An admin can allow it in Admin > AI models.');
       if (!Array.isArray(p.messages)) fail('invalid', 'INVALID: the messages are missing.');
       FakeApex.lastDesign = clone(p);
-      var turn = p.messages.filter(function (m) { return m.role === 'assistant'; }).length;
+      // count this round's replies only: earlier rounds (FlowChatAssist.historyFrom) end with the assistant's 'Understood.'
+      var from = 0;
+      p.messages.forEach(function (m, i) { if (m.role === 'assistant' && /^Understood\. What should I change\?/.test(m.content || '')) from = i + 1; });
+      var turn = p.messages.slice(from).filter(function (m) { return m.role === 'assistant'; }).length;
       var step = (FakeApex.designScript || DESIGN_DEMO)[turn] || { say: 'Done.' };
       var usage = { prompt_tokens: 900 + 150 * turn, completion_tokens: 60 };
       if (step.say) return { content: step.say, usage: usage, toolMode: prov.toolMode };
