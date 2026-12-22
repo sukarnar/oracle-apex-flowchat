@@ -3,7 +3,7 @@
  * FlowChat Designer: visual editor for FlowChat flow definitions.
  * No dependencies. Produces the same JSON the engines run (plus "ui" positions, which engines ignore).
  *
- * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, flowchat-package.js, flowchat-stats.js, designer.js.
+ * Mounts into <div id="fcd-root"></div>. Load order: flowchat-engine.js, flowchat.js, flowchat-package.js, flowchat-stats.js, flowchat-assist.js, designer.js.
  */
 (function () {
   'use strict';
@@ -87,6 +87,7 @@
     <aside class="panel">
       <nav class="tabs" role="tablist">
         <button type="button" data-tab="props" class="active" role="tab">Properties</button>
+        <button type="button" data-tab="assist" role="tab" title="Draft or change this flow with an AI model">Assistant</button>
         <button type="button" data-tab="check" role="tab">Checklist <span class="badge" id="fcd-probBadge">0</span></button>
         <button type="button" data-tab="test" role="tab">Test</button>
         <button type="button" data-tab="data" role="tab" title="Data sources, lookup lists, agent tools and skills">Data</button>
@@ -96,6 +97,7 @@
         <button type="button" data-tab="admin" role="tab" title="Connectors, REST APIs and AI models" hidden>Admin</button>
       </nav>
       <div class="tab-body" id="fcd-tab-props"></div>
+      <div class="tab-body" id="fcd-tab-assist" hidden></div>
       <div class="tab-body" id="fcd-tab-check" hidden></div>
       <div class="tab-body" id="fcd-tab-data" hidden></div>
       <div class="tab-body" id="fcd-tab-knowledge" hidden></div>
@@ -1375,6 +1377,7 @@
 
   function renderCanvas() {
     const an = analyze();
+    const aiDiff = AS.review && AS.review.res.diff;
     nodesEl.textContent = '';
     S.flow.nodes.forEach((n) => {
       const t = TYPES[n.type];
@@ -1385,6 +1388,8 @@
         style: 'left:' + n.ui.x + 'px;top:' + n.ui.y + 'px;width:' + nodeWidth(n) + 'px;--c:' + t.color
       });
       if (S.flow.start === n.id) el.append(h('span', { class: 'start-pill', text: 'START' }));
+      const aiMark = aiDiff ? (aiDiff.added.indexOf(n.id) >= 0 ? 'added' : aiDiff.changed.indexOf(n.id) >= 0 ? 'changed' : '') : '';
+      if (aiMark) { el.classList.add('ai-' + aiMark); el.append(h('span', { class: 'ai-pill', text: aiMark === 'added' ? 'NEW' : 'CHANGED', title: 'From the assistant: Keep or Discard it on the Assistant tab' })); }
       el.append(h('div', { class: 'nh' }, h('span', { class: 'dot' }), h('span', { class: 'type', text: t.label }), h('span', { class: 'nid', text: n.id, title: n.id })));
       const sum = nodeSummary(n);
       if (n.type !== 'condition' || sum) el.append(h('div', { class: 'nb' + (sum ? '' : ' empty'), text: sum || 'Not configured' }));
@@ -4321,6 +4326,246 @@
     return box;
   }
 
+  // ======================================================================== assistant tab
+  // designer/flowchat-assist.js (window.FlowChatAssist) runs the model's work on a draft; this is the tab around it.
+  // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
+  // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
+  const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, last: '', needsDesc: {} };
+  const ASSIST_EXAMPLES = [
+    'A leave request: leave type (annual, sick, unpaid), first day, number of working days and an optional note. Ask for a reason when it is more than 10 days. Show a summary, then submit it.',
+    'An IT equipment request: what is needed (laptop, monitor, headset, other), why, and the cost centre. Requests over 1000 EUR need the manager\'s email. Then a summary and submit.',
+    'A visitor registration for reception: visitor name, company, email, host employee, visit date and whether they need parking.'
+  ];
+  const assistProviders = () => (BACKEND ? aiCat().providers.filter((p) => p.designUse) : []);
+  function assistCatalog() {
+    const sources = {};
+    Object.keys(catalog()).forEach((id) => {
+      const s = catalog()[id] || {};
+      sources[id] = { description: s.description || s.label || s.table || '', fields: (s.fields || []).map((f) => pickKeys(f, ['field', 'label', 'type', 'searchable', 'updatable', 'groupable', 'aggregatable', 'ops'])) };
+    });
+    const ai = BACKEND && S.ai ? S.ai : null;
+    return {
+      sources,
+      lovs: BACKEND ? (S.dbLovs ? S.dbLovs.map((l) => ({ id: l.id, description: l.description, params: l.params })) : null)
+        : Object.keys(DEFAULT_LOV_ROWS).map((id) => ({ id, description: 'sample list' })),
+      connectors: BACKEND && S.dbConnectors ? S.dbConnectors.map((c) => ({ id: c.id, type: c.type, description: c.description })) : null,
+      tools: ai ? (ai.tools || []).map((t) => ({ id: t.id, description: t.description, write: !!t.write })) : null,
+      skills: ai ? (ai.skills || []).map((s) => ({ id: s.id, description: s.description || s.name })) : null,
+      providers: ai ? (ai.providers || []).map((p) => ({ id: p.id, description: (p.model || '') + (p.internal ? ', internal' : '') })) : null,
+      collections: kbCat().map((c) => ({ id: c.id, description: c.title || c.description })),
+      endpoints: BACKEND && S.rest ? S.rest.map((e) => ({ id: e.id, description: e.description })) : null
+    };
+  }
+  // The designer's own Checklist, run on a draft.
+  function checkDraft(flow) {
+    const keep = S.flow;
+    S.flow = flow;
+    try { return analyze().list.map((p) => ({ level: p.level, msg: p.msg, nodeId: p.nodeId })); } catch (e) { return [{ level: 'error', msg: 'The Checklist failed: ' + e.message }]; }
+    finally { S.flow = keep; }
+  }
+  async function assistSchema() {
+    if (AS.schema !== undefined) return AS.schema;
+    try { const r = await fetch(FLOWS_BASE + 'flow.schema.json'); AS.schema = r.ok ? await r.json() : null; } catch (e) { AS.schema = null; }
+    return AS.schema;
+  }
+  const flowIsEmpty = () => !S.flow.nodes.length || (S.flow.nodes.length <= 2 && S.flow.nodes.every((n) => n.type === 'message' || n.type === 'end'));
+
+  function renderAssist() {
+    const body = $('tab-assist');
+    if (S.tab !== 'assist') return;
+    body.textContent = '';
+    const A = window.FlowChatAssist;
+    if (!A) { body.append(h('div', { class: 'prob warning', text: 'designer/flowchat-assist.js is not loaded on this page.' })); return; }
+    if (!AS.mode) AS.mode = flowIsEmpty() ? 'new' : 'change';
+    const provs = assistProviders();
+    if (provs.length && !provs.some((p) => p.id === AS.provider)) AS.provider = provs[0].id;
+
+    body.append(h('div', { class: 'ptitle', text: 'Assistant' }),
+      h('p', { class: 'pdesc', text: 'Describe the form in your own words. An AI model drafts the flow step by step, runs the Checklist on it and fixes the errors. ' +
+        'You then see what it added and changed, and keep it or discard it. Nothing is published.' }));
+
+    if (AS.review) { body.append(assistReviewCard()); }
+
+    const sel1 = S.sel && S.sel.kind === 'node' && byId(S.sel.id) ? S.sel.id : null;
+    body.append(F('What to do', sel([['new', 'Create a new flow'], ['change', 'Change this flow']], AS.mode, (v) => { AS.mode = v; renderAssist(); })));
+    if (AS.mode === 'new' && !flowIsEmpty()) body.append(h('p', { class: 'hint', text: 'The new flow replaces the one on the canvas. Undo brings it back.' }));
+    const ta = h('textarea', { class: 'in', rows: 6, placeholder: AS.mode === 'new' ? ASSIST_EXAMPLES[0] : 'Make the phone number optional, and send claims over 500 EUR to a manager first.' });
+    ta.value = AS.request;
+    ta.addEventListener('input', () => { AS.request = ta.value; });
+    body.append(F(AS.review ? 'Ask for changes' : AS.mode === 'new' ? 'Describe the form' : 'What should change?', ta,
+      AS.mode === 'change' && sel1 ? 'The selected step, ' + sel1 + ', is the focus.' : null));
+    if (AS.mode === 'new' && !AS.request) body.append(h('div', { class: 'rowx', style: 'flex-wrap:wrap' }, h('span', { class: 'hint', text: 'Examples:' }),
+      ASSIST_EXAMPLES.map((ex, i) => h('button', { class: 'btn', text: ['Leave request', 'Equipment request', 'Visitor registration'][i], onclick: () => { AS.request = ex; renderAssist(); } }))));
+
+    if (BACKEND) {
+      if (!provs.length) body.append(h('div', { class: 'prob warning', text: 'No AI model may be used by the designer yet. An admin ticks "The designer may use it" on a model in Admin › AI models. Until then, use Copy prompt below.' }));
+      else body.append(F('AI model', sel(provs.map((p) => [p.id, p.id + (p.model ? ' (' + p.model + ')' : '')]), AS.provider, (v) => { AS.provider = v; }, { mono: true }),
+        'It is sent the flow and the catalog (ids, descriptions and field names), never your data.'));
+      body.append(h('div', { class: 'actions' },
+        AS.running ? h('button', { class: 'btn', text: 'Stop', onclick: () => { if (AS.abort) AS.abort.aborted = true; } })
+          : h('button', { class: 'btn primary', text: AS.review ? 'Change the draft' : AS.mode === 'new' ? 'Draft the flow' : 'Change the flow', disabled: !provs.length, onclick: () => assistRun(sel1) })));
+    }
+    if (AS.running || AS.log.length) {
+      const log = h('ol', { class: 'assist-log', id: 'fcd-assistLog' });
+      AS.log.forEach((t) => log.append(h('li', { class: /^Retry needed/.test(t) ? 'retry' : '', text: t })));
+      if (AS.running) log.append(h('li', { class: 'working', text: 'Working…' }));
+      body.append(h('h4', { class: 'sub', text: 'Progress' }), log);
+    }
+    if (AS.error) body.append(h('div', { class: 'prob error', text: AS.error }));
+
+    // without a model (file mode, or no model allowed): any chat assistant
+    const paste = h('textarea', { class: 'in mono', rows: 6, placeholder: 'Paste the whole answer here, including the ```json block.' });
+    body.append(h('details', { class: 'f', open: !BACKEND || !provs.length || AS.pasteOpen, ontoggle: (e) => { AS.pasteOpen = e.target.open; } },
+      h('summary', { text: BACKEND ? 'Use another assistant instead' : 'Draft with any chat assistant' }),
+      h('p', { class: 'hint', text: '1. Copy prompt: it holds your request, the step types and the catalog. 2. Paste it into the assistant you use. 3. Paste its answer below. Check what your organisation allows before you paste flows into an outside service.' }),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', text: 'Copy prompt', onclick: () => assistCopyPrompt(sel1) })),
+      paste,
+      h('div', { class: 'actions' }, h('button', { class: 'btn primary', text: 'Show the answer as a draft', onclick: () => assistPaste(paste.value) }))));
+  }
+
+  function renderAssistLog() {
+    if (S.tab !== 'assist') return;
+    renderAssist();
+    const log = $('assistLog');
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  async function assistRun(focusId) {
+    const A = window.FlowChatAssist;
+    const request = AS.request.trim();
+    if (!request) { toast('Describe what the assistant should do first.'); return; }
+    const prov = assistProviders().find((p) => p.id === AS.provider);
+    if (!prov) return;
+    if (AS.review) assistKeep(true);    // asking for changes builds on the draft on the canvas
+    const mode = AS.mode;
+    AS.running = true; AS.log = []; AS.error = ''; AS.abort = { aborted: false };
+    AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+    renderAssist();
+    let first = true;
+    const res = await A.run({
+      request: AS.last && mode === 'change' ? 'Earlier in this conversation you did this: ' + AS.last + '\n\nNow: ' + request : request,
+      mode, flow: S.flow, focus: mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog(), schema: await assistSchema(), check: checkDraft,
+      toolMode: prov.toolMode === 'json' ? 'json' : 'native', signal: AS.abort,
+      callModel: (r) => {
+        const p = BACKEND.call('aiDesign', { provider: prov.id, messages: r.messages, tools: r.tools, session: AS.session, request: first ? request : undefined });
+        first = false;
+        return p;
+      },
+      onProgress: (e) => { if (e.text) { AS.log.push(e.text); renderAssistLog(); } }
+    }).catch((e) => ({ ok: false, error: e.message, draft: null }));
+    AS.running = false;
+    if (res.error && !res.ok) AS.error = res.error + (res.draft && res.draft.nodes.length ? ' The draft so far is shown, so you can keep what is useful.' : '');
+    if (res.draft && res.draft.nodes.length) { AS.request = ''; assistShow(res); }
+    else renderAssist();
+  }
+
+  // Puts a draft on the canvas, marked, as one Undo step.
+  function assistShow(res) {
+    const A = window.FlowChatAssist;
+    const draft = res.draft;
+    if (res.mode === 'new') {
+      if (!draft.flowId) draft.flowId = 'new_flow';
+      if (!draft.name) draft.name = draft.flowId;
+    } else {
+      const old = {};
+      S.flow.nodes.forEach((n) => { if (n.ui) old[n.id] = n.ui; });
+      draft.nodes.forEach((n) => { if (!n.ui && old[n.id]) n.ui = clone(old[n.id]); });
+      A.placeNewSteps(draft);
+    }
+    if (!draft.bindings) draft.bindings = {};
+    const snapshot = JSON.stringify(S.flow), db = clone(S.db);
+    S.undo.push(snapshot);
+    if (S.undo.length > 150) S.undo.shift();
+    S.redo = [];
+    S.flow = draft;
+    if (res.mode === 'new') S.db = { flowId: null, version: null, status: null, dirty: !!BACKEND, savedAt: null };
+    normalize();
+    S.sel = null;
+    // what the model said a missing item should do is kept for later rounds, which may not repeat it
+    (res.needsSetup || []).forEach((x) => { const k = x.kind + ':' + x.id; if (x.description) AS.needsDesc[k] = x.description; else if (AS.needsDesc[k]) x.description = AS.needsDesc[k]; });
+    AS.review = { res, snapshot, db };
+    AS.last = res.summary || '';
+    AS.mode = 'change';    // follow-up requests change this draft
+    testEngine = null;
+    renderAll();
+    if (res.mode === 'new') fitView();
+    renderDbStatus();
+    markDirty();
+    save();
+    if (S.tab !== 'assist') setTab('assist'); else renderAssist();
+  }
+
+  function assistReviewCard() {
+    const r = AS.review.res, d = r.diff;
+    const errs = (r.problems || []).filter((p) => p.level === 'error'), warns = (r.problems || []).length - errs.length;
+    const card = h('div', { class: 'card assist-review' },
+      h('div', { class: 'card-h' }, h('span', { class: 'grow', text: r.ok ? 'Draft ready' : 'Unfinished draft' }),
+        h('span', { class: 'chip ai-added', text: '+' + d.added.length + ' new' }), h('span', { class: 'chip ai-changed', text: d.changed.length + ' changed' }),
+        d.removed.length ? h('span', { class: 'chip', text: d.removed.length + ' removed' }) : null));
+    if (r.summary) card.append(h('p', { class: 'assist-summary', text: r.summary }));
+    if (d.removed.length) card.append(h('p', { class: 'hint', text: 'Removed: ' + d.removed.join(', ') }));
+    if (d.settings.length && r.mode !== 'new') card.append(h('p', { class: 'hint', text: 'Flow settings changed: ' + d.settings.join(', ') }));
+    card.append(errs.length ? h('div', { class: 'prob error', onclick: () => setTab('check'), text: errs.length + ' Checklist error(s) are left. Open the Checklist to fix them.' })
+      : h('div', { class: 'allgood', text: 'The Checklist finds no errors' + (warns ? ' (' + warns + ' warning' + (warns > 1 ? 's' : '') + ').' : '.') }));
+    if (r.needsSetup.length) {
+      card.append(h('h4', { class: 'sub', text: 'Needs setup before it runs' }));
+      r.needsSetup.forEach((x) => card.append(h('div', { class: 'prob warning', onclick: () => { if (x.usedBy[0] && byId(x.usedBy[0])) { select({ kind: 'node', id: x.usedBy[0] }); centerOn(x.usedBy[0]); } } },
+        h('span', null, h('b', { text: x.label + ' ' + x.id }), ': ' + (x.description || (x.checked ? 'not registered yet.' : 'make sure it exists (the designer cannot check it here).'))),
+        h('span', { class: 'where', text: x.usedBy.join(', ') }))));
+    }
+    if (r.usage && (r.usage.prompt || r.usage.completion)) card.append(h('p', { class: 'hint', text: r.calls + ' model call(s), ' + r.usage.prompt + ' prompt and ' + r.usage.completion + ' reply tokens.' }));
+    card.append(h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', text: 'Keep', onclick: () => assistKeep() }),
+      h('button', { class: 'btn', text: 'Discard', title: 'Puts back the flow as it was before the draft, including edits made since', onclick: assistDiscard }),
+      h('button', { class: 'btn', text: 'Test it', onclick: () => setTab('test') })));
+    return card;
+  }
+  function assistKeep(quiet) {
+    AS.review = null;
+    renderCanvas();
+    if (!quiet) { renderAssist(); toast('Kept. Undo still brings back the flow from before the draft.'); }
+  }
+  function assistDiscard() {
+    if (!AS.review) return;
+    const snap = AS.review.snapshot;
+    if (S.undo[S.undo.length - 1] === snap) S.undo.pop();
+    S.flow = JSON.parse(snap);
+    S.db = AS.review.db;
+    AS.review = null; AS.last = ''; AS.mode = null;
+    S.sel = null; testEngine = null;
+    renderAll();
+    renderDbStatus();
+    save();
+    renderAssist();
+    toast('Discarded the draft.');
+  }
+
+  function assistCopyPrompt(focusId) {
+    const request = AS.request.trim();
+    if (!request) { toast('Describe what the assistant should do first.'); return; }
+    const text = window.FlowChatAssist.buildPromptPack({ request, mode: AS.mode, flow: S.flow, focus: AS.mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog() });
+    const done = () => toast('Copied. Paste it into your assistant, then paste its answer below.', 4000);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    const t = h('textarea', { style: 'position:fixed;left:-9999px' });
+    t.value = text; document.body.append(t); t.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('Copying failed: select the text in the JSON tab instead.'); }
+    t.remove();
+  }
+  function assistPaste(text) {
+    const A = window.FlowChatAssist;
+    let p;
+    try { p = A.parsePasted(text); } catch (e) { AS.error = e.message; renderAssist(); return; }
+    AS.error = ''; AS.request = '';
+    const before = AS.mode === 'new' ? null : S.flow;
+    if (AS.mode === 'change' && S.flow.flowId) p.flow.flowId = S.flow.flowId;
+    const cat = assistCatalog();
+    assistShow({ ok: true, mode: AS.mode, draft: p.flow, summary: p.summary, needsSetup: A.needsSetup(p.flow, cat, p.needsSetup),
+      diff: A.diffFlows(before, p.flow), problems: checkDraft(p.flow), calls: 0, usage: null });
+  }
+
   // ======================================================================== json tab
   function renderJson() { $('jsonText').value = JSON.stringify(S.flow, null, 2); }
 
@@ -4328,7 +4573,8 @@
   function setTab(tab) {
     S.tab = tab;
     ROOT.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-    ['props', 'check', 'test', 'data', 'knowledge', 'json', 'activity', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    ['props', 'assist', 'check', 'test', 'data', 'knowledge', 'json', 'activity', 'admin'].forEach((t) => { $('tab-' + t).hidden = t !== tab; });
+    if (tab === 'assist') renderAssist();
     if (tab === 'knowledge') renderKnowledge();
     if (tab === 'check') renderCheck();
     if (tab === 'json') renderJson();
@@ -5361,9 +5607,11 @@
       F('Tool calling', sel([['native', 'Native'], ['json', 'JSON replies']], c.toolMode, (v) => { c.toolMode = v; }), 'Choose JSON replies if the test shows that the model does not call tools.'),
       h('div', { class: 'f' }, checkbox(' Internal: runs on our own servers', c.internal, (v) => { c.internal = v; }),
         h('div', { class: 'hint', text: 'Only internal models may be given records from data sources (Chat steps with data). Tick it only when no data leaves your network.' })),
+      h('div', { class: 'f' }, checkbox(' The designer may use it (Assistant tab)', c.designUse, (v) => { c.designUse = v; }),
+        h('div', { class: 'hint', text: 'Designers can then draft flows with this model. It is sent flow definitions and the catalog (ids, descriptions, field names), never business data.' })),
       h('details', { class: 'f' }, h('summary', { text: 'More settings' }), h('div', { class: 'grid2' }, F('Temperature', inp('temperature', { type: 'number', step: 'any', ph: '0.2' })),
         F('Longest reply (tokens)', inp('maxTokens', { type: 'number', ph: 'server default' })), F('Timeout (seconds)', inp('timeout', { type: 'number', ph: '120' })), F('Wallet', inp('wallet', { mono: true, ph: "APEX's own wallet" }))), hd.box));
-    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'model', 'credential', 'wallet', 'toolMode', 'temperature', 'maxTokens', 'timeout', 'description']), { internal: !!c.internal, headers: hd.read() });
+    const def = () => Object.assign(pickKeys(c, ['baseUrl', 'model', 'credential', 'wallet', 'toolMode', 'temperature', 'maxTokens', 'timeout', 'description']), { internal: !!c.internal, designUse: !!c.designUse, headers: hd.read() });
     env.def = def;
     body.append(testBox('providers', env, 'Sends one short message to the model. Nothing is saved.', null, () => ({}),
       (r) => (!r.ok || r.toolCall === undefined ? '' : r.toolCall ? 'Tool calling works.' : 'The model answered but did not call the test tool. If it keeps doing that, choose JSON replies.')));

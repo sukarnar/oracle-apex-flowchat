@@ -30,6 +30,8 @@ drop package fc_data;
 drop table fc_demo_loan_apps purge;
 drop table fc_demo_outbox purge;
 drop table fc_demo_branches purge;
+begin execute immediate 'drop table fc_design_log purge'; exception when others then null; end;
+/
 drop table fc_ai_providers purge;
 drop table fc_ai_tools purge;
 drop table fc_ai_skills purge;

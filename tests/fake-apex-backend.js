@@ -332,6 +332,7 @@
     listAi: function (db) {
       var on = function (x) { return x.enabled !== false; }, ai = clone(db.ai);
       ai.tools = ai.tools.filter(on); ai.skills = ai.skills.filter(on);
+      ai.providers.forEach(designUse);
       return ai;
     },
     // Definitions: the fake keeps one row per definition, in the shape listLovs / listAi return (plus the editor's keys).
@@ -395,6 +396,21 @@
       });
       var hits = FlowChatEngine.createMemoryKnowledge(def).search({ query: p.query, collections: p.collections || [], topK: p.topK || 6, minScore: p.minScore || 0, user: 'DEMO' });
       return { model: kb.model, hits: hits };
+    },
+    // FC_DESIGNER.ai_design: one model call for the Assistant tab. The fake model follows FakeApex.designScript
+    // (a list of replies: {tool, args} or {say}), one per call, counted from the assistant turns already in messages.
+    aiDesign: function (db, p) {
+      var prov = db.ai.providers.filter(function (x) { return x.id === p.provider; })[0];
+      if (prov) designUse(prov);
+      if (!prov || prov.enabled === false || !prov.designUse) fail('forbidden', 'The AI model "' + p.provider + '" may not be used by the designer. An admin can allow it in Admin > AI models.');
+      if (!Array.isArray(p.messages)) fail('invalid', 'INVALID: the messages are missing.');
+      FakeApex.lastDesign = clone(p);
+      var turn = p.messages.filter(function (m) { return m.role === 'assistant'; }).length;
+      var step = (FakeApex.designScript || DESIGN_DEMO)[turn] || { say: 'Done.' };
+      var usage = { prompt_tokens: 900 + 150 * turn, completion_tokens: 60 };
+      if (step.say) return { content: step.say, usage: usage, toolMode: prov.toolMode };
+      if (prov.toolMode === 'json') return { content: JSON.stringify({ tool: step.tool, args: step.args || {} }), usage: usage, toolMode: 'json' };
+      return { content: null, tool_calls: [{ id: 'call_' + turn, type: 'function', function: { name: step.tool, arguments: JSON.stringify(step.args || {}) } }], usage: usage, toolMode: 'native' };
     },
     adminInfo: function () { return { access: FakeApex.admin, credentials: FakeApex.admin === 'yes' ? ['DEMO_KEY', 'LLM_KEY'] : [] }; },
     testAdmin: function (db, p) {
@@ -558,6 +574,22 @@
     if (publish) f.versions.forEach(function (v) { if (v.status === 'PUBLISHED' && v.version !== version) v.status = 'RETIRED'; });
     return { flowId: def.flowId, version: version, status: status };
   }
+
+  // Rows saved before DESIGN_USE existed: the internal demo model may be used by the designer.
+  function designUse(p) { if (p.designUse === undefined) p.designUse = p.id === 'corp_gpt_oss'; return p; }
+  var DESIGN_DEMO = [
+    { tool: 'add_step', args: { step: { id: 'welcome', type: 'message', text: 'Hi {{app_user}}! Let\'s register your visitor.', next: 'ask_visitor' } } },
+    { tool: 'add_step', args: { step: { id: 'ask_visitor', type: 'ask', slot: 'visitor_name', label: 'Visitor', prompt: 'What is the visitor\'s name?', input: { kind: 'text', maxLength: 100 }, next: 'ask_date' } } },
+    { tool: 'add_step', args: { step: { id: 'ask_date', type: 'ask', slot: 'visit_date', label: 'Visit date', prompt: 'On which day do they come?', input: { kind: 'date', minDate: 'today' }, next: 'ask_parking' } } },
+    { tool: 'add_step', args: { step: { id: 'ask_parking', type: 'ask', slot: 'parking', label: 'Parking', prompt: 'Do they need a parking space?', input: { kind: 'yesno' }, next: 'review' } } },
+    { tool: 'add_step', args: { step: { id: 'review', type: 'summary', text: 'Please check the visit:', next: 'save' } } },
+    { tool: 'add_step', args: { step: { id: 'save', type: 'submit', connector: 'register_visitor', onSuccess: 'done', onError: 'review' } } },
+    { tool: 'set_flow', args: { flowId: 'visitor_registration', name: 'Visitor registration', start: 'welcome' } },
+    { tool: 'finish', args: { summary: 'Asks for the visitor, the day and parking, shows a summary and submits.' } },
+    { tool: 'add_step', args: { step: { id: 'done', type: 'end', text: 'Registered. Reception will expect them.' } } },
+    { tool: 'finish', args: { summary: 'Asks for the visitor, the day and whether they need parking, shows a summary and submits it with register_visitor.',
+      needsSetup: [{ kind: 'connectors', id: 'register_visitor', description: 'Inserts the visit and returns its reference' }] } }
+  ];
 
   function deferred() {
     var d = { _done: [], _fail: [] };

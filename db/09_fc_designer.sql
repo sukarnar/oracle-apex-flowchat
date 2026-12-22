@@ -514,12 +514,13 @@ create or replace package body fc_designer as
     l_o   json_object_t;
   begin
     l_arr := json_array_t();
-    for p in (select provider_id, model, tool_mode, is_internal, description from fc_ai_providers where enabled = 'Y' order by provider_id) loop
+    for p in (select provider_id, model, tool_mode, is_internal, design_use, description from fc_ai_providers where enabled = 'Y' order by provider_id) loop
       l_o := json_object_t();
       l_o.put('id', p.provider_id);
       l_o.put('model', p.model);
       l_o.put('toolMode', p.tool_mode);
       l_o.put('internal', p.is_internal = 'Y');
+      l_o.put('designUse', p.design_use = 'Y');
       l_o.put('description', p.description);
       l_arr.append(l_o);
     end loop;
@@ -817,6 +818,7 @@ create or replace package body fc_designer as
     l_r.wallet_path   := trim(jstr(p_def, 'wallet'));
     l_r.tool_mode     := case when jstr(p_def, 'toolMode') = 'json' then 'json' else 'native' end;
     l_r.is_internal   := case when jbool(p_def, 'internal') then 'Y' else 'N' end;
+    l_r.design_use    := case when jbool(p_def, 'designUse') then 'Y' else 'N' end;
     l_r.temperature   := num(p_def, 'temperature', 0.2);
     l_r.max_tokens    := num(p_def, 'maxTokens');
     l_r.timeout_secs  := num(p_def, 'timeout', 120);
@@ -888,6 +890,7 @@ create or replace package body fc_designer as
       l_o.put('wallet', p.wallet_path);
       l_o.put('toolMode', p.tool_mode);
       l_o.put('internal', p.is_internal = 'Y');
+      l_o.put('designUse', p.design_use = 'Y');
       l_o.put('temperature', p.temperature);
       l_o.put('maxTokens', p.max_tokens);
       l_o.put('timeout', p.timeout_secs);
@@ -1011,6 +1014,99 @@ create or replace package body fc_designer as
       p_out.put('toolCall', l_m.has('tool_calls') and l_m.get('tool_calls').is_array and l_m.get_array('tool_calls').get_size > 0);
     end if;
   end test_provider;
+
+  ------------------------------------------------------------------------------
+  -- Design assistant (designer/flowchat-assist.js): ONE model call. The designer runs the loop and the tools on its
+  -- draft; this only forwards the conversation to a provider that Admin > AI models allows for the designer, so the
+  -- API key stays in the Web Credential. Request: {"provider", "messages": [...], "tools": [{name, description,
+  -- parameters}] (ignored for JSON tool mode), "session": "<id>", "request": "<the person's request, first call>"}.
+  -- Response: {"content", "tool_calls", "usage", "toolMode"}. Every call is logged in FC_DESIGN_LOG.
+  function ai_design (p_in in json_object_t) return clob is
+    l_id     fc_ai_providers.provider_id%type := substr(jstr(p_in, 'provider'), 1, 100);
+    l_p      fc_ai_providers%rowtype;
+    l_msgs   json_array_t;
+    l_defs   json_array_t;
+    l_tools  json_array_t := json_array_t();
+    l_t      json_object_t;
+    l_body   json_object_t := json_object_t();
+    l_res    clob;
+    l_status pls_integer;
+    l_root   json_object_t;
+    l_choice json_array_t;
+    l_m      json_object_t;
+    l_usage  json_object_t;
+    l_out    json_object_t := json_object_t();
+    l_pt     number;
+    l_ct     number;
+    l_user   varchar2(255);
+    l_sess   varchar2(100);
+    l_req    varchar2(4000);
+    l_url    varchar2(1100);
+    l_max    number;
+  begin
+    begin
+      select * into l_p from fc_ai_providers where provider_id = l_id and enabled = 'Y' and design_use = 'Y';
+    exception when no_data_found then
+      raise_application_error(-20056, 'The AI model "' || l_id || '" may not be used by the designer. An admin can allow it in Admin > AI models.');
+    end;
+    if not p_in.has('messages') or not p_in.get('messages').is_array then invalid('the messages are missing.'); end if;
+    l_msgs := p_in.get_array('messages');
+    if l_msgs.get_size > 400 then invalid('the conversation is too long. Start a new request.'); end if;
+
+    -- drafting needs room for whole steps in one reply: at least 4096 tokens
+    l_max := greatest(nvl(l_p.max_tokens, 0), 4096);
+    l_body.put('model', l_p.model);
+    l_body.put('messages', l_msgs);
+    l_body.put('temperature', nvl(l_p.temperature, 0.2));
+    l_body.put('max_tokens', l_max);
+    if l_p.tool_mode = 'native' and p_in.has('tools') and p_in.get('tools').is_array then
+      l_defs := p_in.get_array('tools');
+      for i in 0 .. l_defs.get_size - 1 loop
+        l_t := json_object_t();
+        l_t.put('type', 'function');
+        l_t.put('function', treat(l_defs.get(i) as json_object_t));
+        l_tools.append(l_t);
+      end loop;
+      if l_tools.get_size > 0 then
+        l_body.put('tools', l_tools);
+        l_body.put('tool_choice', 'auto');
+      end if;
+    end if;
+
+    set_headers(l_p.extra_headers, true);
+    l_url := l_p.base_url || '/chat/completions';
+    l_res := apex_web_service.make_rest_request(
+               p_url => l_url, p_http_method => 'POST', p_body => l_body.to_clob,
+               p_credential_static_id => l_p.credential_id, p_wallet_path => l_p.wallet_path,
+               p_transfer_timeout => nvl(l_p.timeout_secs, 120));
+    l_status := apex_web_service.g_status_code;
+    if l_status not between 200 and 299 then
+      invalid('the AI model "' || l_id || '" answered HTTP ' || l_status || ': ' || dbms_lob.substr(l_res, 300, 1));
+    end if;
+    begin
+      l_root   := json_object_t.parse(l_res);
+      l_choice := l_root.get_array('choices');
+      l_m      := treat(l_choice.get(0) as json_object_t).get_object('message');
+    exception when others then
+      invalid('the AI model "' || l_id || '" did not answer in the chat completions format: ' || dbms_lob.substr(l_res, 300, 1));
+    end;
+    if l_m.has('content') and l_m.get('content').is_string then l_out.put('content', l_m.get_clob('content')); end if;
+    if l_m.has('tool_calls') and l_m.get('tool_calls').is_array then l_out.put('tool_calls', l_m.get_array('tool_calls')); end if;
+    if l_root.has('usage') and l_root.get('usage').is_object then
+      l_usage := l_root.get_object('usage');
+      l_out.put('usage', l_usage);
+      if l_usage.has('prompt_tokens') and l_usage.get('prompt_tokens').is_number then l_pt := l_usage.get_number('prompt_tokens'); end if;
+      if l_usage.has('completion_tokens') and l_usage.get('completion_tokens').is_number then l_ct := l_usage.get_number('completion_tokens'); end if;
+    end if;
+    l_out.put('toolMode', l_p.tool_mode);
+
+    l_user := current_user_name;
+    l_sess := substr(jstr(p_in, 'session'), 1, 100);
+    l_req  := substr(jstr(p_in, 'request'), 1, 4000);
+    insert into fc_design_log (session_key, app_user, provider_id, prompt_tokens, completion_tokens, request_text)
+    values (l_sess, l_user, l_id, l_pt, l_ct, l_req);
+    return ok(l_out);
+  end ai_design;
 
   -- {"kind", "id", "isNew", "def", "payload" | "path"}: tries the values in the form, without saving them.
   function test_admin (p_in in json_object_t) return clob is
@@ -1665,6 +1761,7 @@ create or replace package body fc_designer as
       when 'sampleRows'     then return sample_rows(l_in);
       when 'listConnectors' then return list_connectors;
       when 'listAi'         then return list_ai;
+      when 'aiDesign'       then return ai_design(l_in);
       when 'saveToolCard'   then return save_tool_card(l_in);
       when 'listRest'       then return list_rest;
       when 'listLovs'       then return list_lovs;
