@@ -351,3 +351,11 @@
 .fcd .finding-fix { display: flex; gap: 8px; align-items: center; margin-top: 5px; line-height: 1.45; }
 .fcd .finding-fix > span:first-child { flex: 1; }
 .fcd .finding-fix .btn { flex: none; }
+.fcd .assist-style-list { display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow: auto; margin-top: 4px; }
+.fcd .assist-style-list .chk { display: flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer; }
+.fcd .assist-plan { margin: 0 0 8px; padding-left: 20px; font-size: 12.5px; line-height: 1.5; }
+.fcd .assist-plan li.done { color: var(--muted); text-decoration: line-through; }
+.fcd .assist-removed { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 6px 0; font-size: 12.5px; }
+.fcd .assist-removed .rm { display: inline-flex; gap: 5px; align-items: baseline; }
+.fcd .prob.assist-blocked { display: block; }
+.fcd .prob.assist-blocked .actions { margin-top: 6px; }

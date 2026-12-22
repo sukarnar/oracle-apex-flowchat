@@ -226,7 +226,52 @@
   }
 
   // ------------------------------------------------------------------------------------------- tools
-  var TOOL_DEFS = [
+  var PLAN_DEF = { name: 'plan', description: 'Say what you will do before you do it: one short line per step you will add, change or remove. Call it first; the person sees it while you work.',
+    parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'string' } } }, required: ['steps'] } };
+  var SCHEMA_DEFS = [
+    { name: 'list_tables', description: 'Tables and views in the schema whose name contains "filter" (all when empty). Names only, no data.', parameters: { type: 'object', properties: { filter: { type: 'string' } } } },
+    { name: 'describe_table', description: 'The columns of a table or view: name, data type, length, nullable, and the primary key. No data.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } }
+  ];
+  // Reads a step's port by key ("next", "branch:0", "option:2", "exit:1") and sets it.
+  function getPort(n, key) {
+    var m = /^(branch|option|exit):([0-9]+)$/.exec(key);
+    if (!m) return n[key];
+    var list = m[1] === 'branch' ? n.branches : m[1] === 'option' ? n.options : n.exits;
+    return list && list[+m[2]] ? list[+m[2]].next : undefined;
+  }
+  function setPort(n, key, to) {
+    var m = /^(branch|option|exit):([0-9]+)$/.exec(key);
+    if (!m) { n[key] = to; return true; }
+    var list = m[1] === 'branch' ? n.branches : m[1] === 'option' ? n.options : n.exits;
+    if (!list || !list[+m[2]]) return false;
+    list[+m[2]].next = to;
+    return true;
+  }
+  // Puts back a step that a draft removed, from the flow as it was ("before"): the step itself, and the links to it
+  // from steps that still exist, where those links are now empty or broken. -> {ok, error, reconnected: ["step.port"]}
+  function restoreStep(flow, before, id) {
+    var ids = {};
+    flow.nodes.forEach(function (n) { ids[n.id] = n; });
+    if (ids[id]) return { ok: false, error: '"' + id + '" is already in the flow.' };
+    var old = (before.nodes || []).filter(function (n) { return n.id === id; })[0];
+    if (!old) return { ok: false, error: '"' + id + '" was not in the earlier flow.' };
+    var n = clone(old);
+    flow.nodes.push(n);
+    ids[id] = n;
+    var back = [];
+    (before.nodes || []).forEach(function (s) {
+      var cur = ids[s.id];
+      if (!cur || cur === n) return;
+      portsOf(s).forEach(function (p) {
+        if (p[1] !== id) return;
+        var now = getPort(cur, p[0]);
+        if ((!now || !ids[now]) && setPort(cur, p[0], id)) back.push(s.id + '.' + p[0]);
+      });
+    });
+    if (before.start === id && (!flow.start || !ids[flow.start])) { flow.start = id; back.push('start'); }
+    return { ok: true, reconnected: back };
+  }
+  var TOOL_DEFS = [PLAN_DEF,
     { name: 'get_catalog', description: 'Look up what is registered. Without arguments: every kind with ids and descriptions. With kind and id: the details, e.g. the fields of a data source.',
       parameters: { type: 'object', properties: { kind: { type: 'string', enum: Object.keys(KIND_LABEL) }, id: { type: 'string' } } } },
     { name: 'get_step_type', description: 'The properties, ports and an example of one step type. Call it before you add a type for the first time.',
@@ -361,6 +406,14 @@
       remove_step: function (a) {
         var n = byId(a && a.id);
         if (!n) return { error: 'There is no step "' + (a && a.id) + '".' };
+        if (ctx.beforeIds && ctx.beforeIds[n.id]) {
+          if (ctx.removedExisting.length >= ctx.maxRemovals) {
+            if (ctx.blocked.indexOf(n.id) < 0) ctx.blocked.push(n.id);
+            return { error: 'Removing more than ' + ctx.maxRemovals + ' existing steps needs the person\'s OK. Leave "' + n.id + '" in place, do the rest of the request, ' +
+              'and say in the summary of finish which other steps you would remove; the person can then allow it.' };
+          }
+          ctx.removedExisting.push(n.id);
+        }
         draft.nodes = draft.nodes.filter(function (x) { return x !== n; });
         var cleared = [];
         draft.nodes.forEach(function (x) {
@@ -421,6 +474,9 @@
       case 'set_flow': return 'Set ' + Object.keys(args).join(', ');
       case 'check': return res ? 'Checklist: ' + res.errors.length + ' error(s), ' + res.warnings.length + ' warning(s)' : 'Ran the Checklist';
       case 'finish': return 'Finished';
+      case 'plan': return 'Plan: ' + ((args.steps || []).length) + ' step(s)';
+      case 'list_tables': return 'Looked at the tables' + (args.filter ? ' (' + args.filter + ')' : '');
+      case 'describe_table': return 'Read the columns of ' + String(args.name || '').toUpperCase();
       default: return name;
     }
   }
@@ -469,6 +525,8 @@
       '  and End steps. Use {{field}} placeholders to repeat answers, and {{app_user}} for the signed-in user.',
       '- Questions are short and friendly, one thing at a time. Write texts in the language of the request.',
       '- Mark fields with personal data (email, phone, address, ID numbers) in piiSlots with set_flow.',
+      '- Start with plan: one short line per step you will add, change or remove. Then carry it out.',
+      o.schemaTools ? SCHEMA_RULES : '',
       '- Call get_step_type before you add a type for the first time. Include the ports in add_step to save calls.',
       '- Work in this order: add the steps, set flowId, name and start (set_flow), run check, fix every error, then finish.',
       o.mode === 'change' ? '- You are CHANGING an existing flow: keep what the request does not mention, and keep step ids that stay.' : '- You are creating a NEW flow from an empty draft.',
@@ -479,13 +537,28 @@
       '',
       'Catalog (ids you may use):', catalogIndex(o.catalog),
       '',
+      styleSection(o.examples),
       o.mode === 'change' ? 'The current flow:\n' + short(forModel(o.flow), 24000) : ''
-    ].filter(function (l) { return l !== ''; }).join('\n').replace(/\n(Step types:|Catalog|The current flow)/g, '\n\n$1');
+    ].filter(function (l) { return l !== ''; }).join('\n').replace(/\n(Step types:|Catalog|House style|The current flow)/g, '\n\n$1');
   }
-  function jsonModeHelp() {
+  var SCHEMA_RULES = [
+    '- The database schema is readable: list_tables and describe_table give table names and columns (never data). When the request',
+    '  names a table, or the answers will be saved into one, read its columns and ask for those fields with matching inputs:',
+    '  NUMBER -> number, DATE or TIMESTAMP -> date, VARCHAR2(n) -> text with maxLength n, NOT NULL -> required, a Y/N column -> yesno.',
+    '  Use the column names in lowercase as field names. Skip keys, audit columns (created_by, updated_on ...) and values the system fills.'
+  ].join('\n');
+  // Up to two of the organisation's own flows, to follow their style (not their content).
+  function styleSection(examples) {
+    var ex = (examples || []).filter(function (e) { return e && e.flow && Array.isArray(e.flow.nodes); }).slice(0, 2);
+    if (!ex.length) return '';
+    return 'House style: flows this organisation already uses. Follow their style: tone and length of texts, welcome and End messages,\n' +
+      'Summary before Submit, error routes, notes, how ids and fields are named. Do not copy their content.\n' +
+      ex.map(function (e) { return '--- ' + (e.name || e.flow.name || e.flow.flowId || 'example') + ':\n' + short(forModel(e.flow), 9000); }).join('\n');
+  }
+  function jsonModeHelp(defs) {
     return '\n\nReply with exactly ONE JSON object per message and nothing else: {"tool": "<name>", "args": {...}}. ' +
       'You get the result back, then send the next call. The tools:\n' +
-      TOOL_DEFS.map(function (t) { return '- ' + t.name + ': ' + t.description + ' Arguments: ' + JSON.stringify(t.parameters.properties); }).join('\n');
+      (defs || TOOL_DEFS).map(function (t) { return '- ' + t.name + ': ' + t.description + ' Arguments: ' + JSON.stringify(t.parameters.properties); }).join('\n');
   }
 
   // The first JSON object in a text (also inside ``` fences).
@@ -519,18 +592,40 @@
     var before = mode === 'new' ? null : clone(opts.flow);
     var draft = mode === 'new' ? { flowId: '', version: 1, name: '', start: '', piiSlots: [], bindings: {}, nodes: [] } : clone(opts.flow);
     draft.nodes = draft.nodes || [];
-    var ctx = { catalog: opts.catalog || {}, schema: opts.schema || null, check: opts.check, mode: mode, keepFlowId: !!(before && before.flowId && opts.keepFlowId !== false) };
+    var ctx = { catalog: opts.catalog || {}, schema: opts.schema || null, check: opts.check, mode: mode, keepFlowId: !!(before && before.flowId && opts.keepFlowId !== false),
+      beforeIds: null, removedExisting: [], blocked: [], maxRemovals: opts.allowRemovals ? Infinity : ((opts.limits && opts.limits.maxRemovals) || 2) };
+    if (before) { ctx.beforeIds = {}; (before.nodes || []).forEach(function (n) { ctx.beforeIds[n.id] = true; }); }
+    var schemaTools = typeof opts.listTables === 'function' && typeof opts.describeTable === 'function';
+    var activeDefs = TOOL_DEFS.concat(schemaTools ? SCHEMA_DEFS : []);
+    var plan = null;
     var tools = makeTools(draft, ctx);
     var native = opts.toolMode !== 'json';
     var limits = Object.assign({ maxCalls: 40, maxFinishRefusals: 3, maxNudges: 2 }, opts.limits || {});
     var progress = typeof opts.onProgress === 'function' ? opts.onProgress : function () {};
     var images = (opts.images || []).filter(function (i) { return i && (i.dataUrl || i.url); }).slice(0, MAX_IMAGES);
-    var sys = systemPrompt({ mode: mode, flow: before, focus: opts.focus, catalog: ctx.catalog, images: images.length }) + (native ? '' : jsonModeHelp());
+    var sys = systemPrompt({ mode: mode, flow: before, focus: opts.focus, catalog: ctx.catalog, images: images.length, schemaTools: schemaTools, examples: opts.examples }) +
+      (native ? '' : jsonModeHelp(activeDefs));
     var messages = [{ role: 'system', content: sys }].concat(opts.history || []).concat([{ role: 'user', content: userContent(opts.request, images) }]);
-    var toolDefs = native ? TOOL_DEFS.map(function (t) { return { name: t.name, description: t.description, parameters: t.parameters }; }) : null;
+    var toolDefs = native ? activeDefs.map(function (t) { return { name: t.name, description: t.description, parameters: t.parameters }; }) : null;
     var usage = { prompt: 0, completion: 0 }, calls = 0, refusals = 0, nudges = 0, finished = null, actions = [], error = null;
 
-    var exec = function (name, args) {
+    var exec = async function (name, args) {
+      if (name === 'plan') {
+        var steps = (Array.isArray(args && args.steps) ? args.steps : []).map(function (s) { return String(s).slice(0, 300); }).filter(Boolean).slice(0, 40);
+        if (!steps.length) return { error: 'steps is empty.' };
+        plan = steps;
+        progress({ type: 'plan', steps: steps.slice() });
+        return { ok: true };
+      }
+      if (schemaTools && name === 'list_tables') {
+        var f = String((args && args.filter) || '').toUpperCase();
+        var ts = (await opts.listTables(f)) || [];
+        return { tables: ts.map(function (t) { return t.name || t; }).filter(function (x) { return !f || String(x).indexOf(f) >= 0; }).slice(0, 200) };
+      }
+      if (schemaTools && name === 'describe_table') {
+        var d = await opts.describeTable(String((args && args.name) || '').toUpperCase());
+        return { name: d.name, pk: d.pk, columns: (d.columns || []).map(function (c) { return { column: c.column, type: c.dataType, length: c.length, nullable: c.nullable }; }) };
+      }
       if (name === 'finish') {
         var chk = tools.check();
         if (chk.errors.length && refusals < limits.maxFinishRefusals) {
@@ -541,7 +636,7 @@
         return { ok: true };
       }
       var fn = tools[name];
-      if (!fn || name.charAt(0) === '_') return { error: 'There is no tool "' + name + '". Tools: ' + TOOL_DEFS.map(function (t) { return t.name; }).join(', ') };
+      if (!fn || name.charAt(0) === '_') return { error: 'There is no tool "' + name + '". Tools: ' + activeDefs.map(function (t) { return t.name; }).join(', ') };
       try { return fn(args || {}); } catch (e) { return { error: 'The tool failed: ' + (e && e.message || e) }; }
     };
 
@@ -577,13 +672,15 @@
         continue;
       }
       var results = [];
-      tcs.forEach(function (t) {
-        var res = t.args && t.args._bad !== undefined ? { error: 'The arguments are not valid JSON.' } : exec(t.name, t.args);
+      for (var ti = 0; ti < tcs.length; ti++) {
+        var t = tcs[ti], res;
+        try { res = t.args && t.args._bad !== undefined ? { error: 'The arguments are not valid JSON.' } : await exec(t.name, t.args); }
+        catch (e) { res = { error: 'The tool failed: ' + (e && e.message || e) }; }
         var line = describe(t.name, t.args, res);
         actions.push(line);
         progress({ type: 'tool', name: t.name, args: t.args, result: res, text: line });
         results.push({ t: t, res: res });
-      });
+      }
       if (native) results.forEach(function (r) { messages.push({ role: 'tool', tool_call_id: r.t.id, content: short(r.res, 8000) }); });
       else messages.push({ role: 'user', content: 'Result of ' + results[0].t.name + ': ' + short(results[0].res, 8000) });
     }
@@ -594,7 +691,7 @@
       ok: !!finished, error: error, mode: mode, draft: draft,
       summary: finished ? finished.summary : '',
       needsSetup: needsSetup(draft, ctx.catalog, finished && finished.needsSetup),
-      diff: diffFlows(before, draft), problems: problems, calls: calls, usage: usage, actions: actions,
+      diff: diffFlows(before, draft), problems: problems, calls: calls, usage: usage, actions: actions, plan: plan, blockedRemovals: ctx.blocked.slice(),
       history: messages.slice(1).map(function (m) { return Array.isArray(m.content) ? Object.assign({}, m, { content: String(opts.request || '') + imageNote(images) }) : m; }),   // the raw conversation (historyFrom(rounds) is what a follow-up should send)
       round: { request: (String(opts.request || '') + imageNote(images)).slice(0, 4000), summary: finished ? finished.summary : '', actions: actions.slice(), ok: !!finished, error: error, outcome: '' }
     };
@@ -610,7 +707,7 @@
     (rounds || []).slice(-keep).forEach(function (r) {
       if (!r || !r.request) return;
       out.push({ role: 'user', content: String(r.request).slice(0, 4000) });
-      var acts = (r.actions || []).filter(function (a) { return !/^(Read|Looked up|Checklist|Ran the Checklist|Retry needed|Finished)/.test(a); });
+      var acts = (r.actions || []).filter(function (a) { return !/^(Read|Looked|Checklist|Ran the Checklist|Retry needed|Finished|Plan:)/.test(a); });
       var lines = [r.ok ? (r.summary || 'Done.') : 'I did not finish' + (r.error ? ': ' + r.error : '.')];
       if (acts.length) lines.push('What I did:\n- ' + acts.slice(0, maxActions).join('\n- ') + (acts.length > maxActions ? '\n- ... and ' + (acts.length - maxActions) + ' more' : ''));
       if (r.outcome === 'discarded') lines.push('(The person discarded this draft, so the flow went back to how it was before it.)');
@@ -833,9 +930,7 @@
     return L.join('\n');
   }
 
-  var SETUP_TOOLS = [
-    { name: 'list_tables', description: 'Tables and views in the schema whose name contains "filter" (all when empty).', parameters: { type: 'object', properties: { filter: { type: 'string' } } } },
-    { name: 'describe_table', description: 'The columns (name, data type, nullable) and primary key of a table or view.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+  var SETUP_TOOLS = [SCHEMA_DEFS[0], SCHEMA_DEFS[1],
     { name: 'answer', description: 'Your draft. For a lookup list: {"description", "query"}. For a connector: {"description", "plsql"} (the whole function).',
       parameters: { type: 'object', properties: { description: { type: 'string' }, query: { type: 'string' }, plsql: { type: 'string' } } } }
   ];
@@ -1087,10 +1182,10 @@
     var ex = {};
     Object.keys(STEP_TYPES).forEach(function (t) { ex[t] = STEP_TYPES[t].example; });
     return [
-      systemPrompt({ mode: mode, flow: o.flow, focus: o.focus, catalog: o.catalog || {}, images: o.images && o.images.length })
+      systemPrompt({ mode: mode, flow: o.flow, focus: o.focus, catalog: o.catalog || {}, images: o.images && o.images.length, examples: o.examples })
         .replace('- The request has an image of a form', '- I attached an image of a form')
         .replace(/You build or change the flow ONLY through the tools;\nthey edit a draft/, 'You answer with the whole flow as JSON;\nit becomes a draft')
-        .replace(/- Call get_step_type[^\n]*\n/, '').replace(/- Work in this order:[^\n]*\n/, ''),
+        .replace(/- Call get_step_type[^\n]*\n/, '').replace(/- Work in this order:[^\n]*\n/, '').replace(/- Start with plan:[^\n]*\n/, ''),
       '',
       'One example of each step type:', JSON.stringify(ex),
       '',
@@ -1119,7 +1214,7 @@
 
   return {
     STEP_TYPES: STEP_TYPES, TOOL_DEFS: TOOL_DEFS, KIND_LABEL: KIND_LABEL,
-    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom, MAX_IMAGES: MAX_IMAGES,
+    run: run, diffFlows: diffFlows, needsSetup: needsSetup, references: references, placeNewSteps: placeNewSteps, historyFrom: historyFrom, MAX_IMAGES: MAX_IMAGES, restoreStep: restoreStep, getPort: getPort, setPort: setPort, SCHEMA_DEFS: SCHEMA_DEFS,
     reviewFlow: reviewFlow, buildReviewPack: buildReviewPack, reviewText: reviewText, REVIEW_TOOLS: REVIEW_TOOLS,
     slotSpecs: slotSpecs, connectorUsage: connectorUsage, plsqlConnector: plsqlConnector, setupTemplate: setupTemplate, setupScript: setupScript, draftSetup: draftSetup, SETUP_TOOLS: SETUP_TOOLS,
     buildPromptPack: buildPromptPack, parsePasted: parsePasted, systemPrompt: systemPrompt, firstJson: firstJson, portsOf: portsOf

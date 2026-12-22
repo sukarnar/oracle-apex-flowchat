@@ -370,6 +370,88 @@ test('explain: report text, or a plain answer; JSON mode; failures; and the prom
   assert.ok(/Purpose, How it goes/.test(A.buildReviewPack({ kind: 'explain', flow: VISIT })));
 });
 
+// ------------------------------------------------------------------ plan, table columns, house style, removals
+test('plan: called first, shown as progress and returned; schema tools only when the designer can read the schema', async () => {
+  const seen = [], progress = [];
+  const r = await A.run({ mode: 'new', request: 'A form to register visitors, saved into VISITS', check, catalog: CATALOG, onProgress: (e) => progress.push(e),
+    listTables: async (q) => [{ name: 'VISITS' }, { name: 'VISITORS_V' }, { name: 'EMP' }].filter((t) => t.name.indexOf(q) >= 0),
+    describeTable: async (n) => ({ name: n, pk: ['VISIT_ID'], columns: [{ column: 'VISIT_ID', dataType: 'NUMBER', nullable: 'N' }, { column: 'VISIT_DATE', dataType: 'DATE', nullable: 'N' }, { column: 'CAR_REG', dataType: 'VARCHAR2', length: 12, nullable: 'Y' }] }),
+    callModel: scripted([
+      { tool: 'plan', args: { steps: [] } },
+      { tool: 'plan', args: { steps: ['Ask the visit date', 'Ask the car registration', 'End'] } },
+      { tool: 'list_tables', args: { filter: 'visit' } },
+      { tool: 'describe_table', args: { name: 'visits' } },
+      { tool: 'set_flow', args: { flowId: 'visits', name: 'Visits' } },
+      { tool: 'add_step', args: { step: { id: 'done', type: 'end', text: 'Thanks.' } } },
+      { tool: 'finish', args: { summary: 'Done.' } }], seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(r.plan, ['Ask the visit date', 'Ask the car registration', 'End']);
+  assert.deepStrictEqual(progress.filter((e) => e.type === 'plan').map((e) => e.steps.length), [3]);
+  assert.ok(/steps is empty/.test(seen[1].messages[seen[1].messages.length - 1].content));
+  assert.ok(/"tables":\["VISITS","VISITORS_V"\]/.test(seen[3].messages[seen[3].messages.length - 1].content));
+  assert.ok(/"column":"CAR_REG","type":"VARCHAR2","length":12/.test(seen[4].messages[seen[4].messages.length - 1].content));
+  assert.ok(progress.some((e) => e.text === 'Read the columns of VISITS'));
+  const hist = JSON.stringify(A.historyFrom([Object.assign({}, r.round, { outcome: 'kept' })]));
+  assert.ok(/Added end step done/.test(hist) && !/Plan:|Looked at|Read the columns/.test(hist), 'plan and lookups are not repeated as history: ' + hist);
+  assert.strictEqual(seen[0].tools[0].name, 'plan');
+  assert.ok(seen[0].tools.some((t) => t.name === 'describe_table'));
+  const sys = seen[0].messages[0].content;
+  assert.ok(/- Start with plan:/.test(sys) && /VARCHAR2\(n\) -> text with maxLength n/.test(sys));
+  // without the schema
+  const seen2 = [];
+  await A.run({ mode: 'new', request: 'x', check, callModel: scripted([{ tool: 'describe_table', args: { name: 'EMP' } }], seen2) });
+  assert.ok(!seen2[0].tools.some((t) => /table/.test(t.name)) && !/list_tables/.test(seen2[0].messages[0].content));
+  assert.ok(/There is no tool \\"describe_table/.test(seen2[1].messages[seen2[1].messages.length - 1].content));
+  assert.ok(!/Start with plan/.test(A.buildPromptPack({ mode: 'new', request: 'x' })));
+});
+
+test('house style: up to two of the organisation\'s flows go into the prompt, without layout', async () => {
+  const seen = [];
+  const ex = (id) => ({ name: id, flow: { flowId: id, name: id, start: 'a', nodes: [{ id: 'a', type: 'message', text: 'Hi from ' + id, next: 'b', ui: { x: 1, y: 2 } }, { id: 'b', type: 'end' }] } });
+  await A.run({ mode: 'new', request: 'x', check, examples: [ex('first_flow'), ex('second_flow'), ex('third_flow'), { name: 'broken' }], callModel: scripted([], seen) });
+  const sys = seen[0].messages[0].content;
+  assert.ok(/\n\nHouse style: flows this organisation already uses/.test(sys) && /Do not copy their content/.test(sys));
+  assert.ok(/--- first_flow:\n\{/.test(sys) && /Hi from second_flow/.test(sys) && !/third_flow/.test(sys) && !/"ui"/.test(sys));
+  assert.ok(/House style/.test(A.buildPromptPack({ mode: 'new', request: 'x', examples: [ex('first_flow')] })));
+  const none = []; await A.run({ mode: 'new', request: 'x', check, callModel: scripted([], none) });
+  assert.ok(!/House style/.test(none[0].messages[0].content));
+});
+
+test('removals: more than two existing steps need the OK; steps it added itself do not count; put back restores links', async () => {
+  const steps = [
+    { tool: 'add_step', args: { step: { id: 'tmp', type: 'end', text: 'Bye' } } },
+    { tool: 'remove_step', args: { id: 'tmp' } },
+    { tool: 'remove_step', args: { id: 'ask_host' } },
+    { tool: 'remove_step', args: { id: 'ask_date' } },
+    { tool: 'remove_step', args: { id: 'ask_region' } },
+    { tool: 'connect', args: { from: 'ask_visitor', port: 'next', to: 'ask_region' } },
+    { tool: 'finish', args: { summary: 'Shorter.' } }];
+  const seen = [];
+  const r = await A.run({ mode: 'change', flow: VISIT, request: 'Drop host, date and region', check, callModel: scripted(steps, seen) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(r.diff.removed.sort(), ['ask_date', 'ask_host']);
+  assert.deepStrictEqual(r.blockedRemovals, ['ask_region']);
+  assert.ok(/Removing more than 2 existing steps needs the person's OK/.test(seen[5].messages[seen[5].messages.length - 1].content));
+  const all = await A.run({ mode: 'change', flow: VISIT, request: 'same', check, allowRemovals: true,
+    callModel: scripted(steps.slice(2, 5).concat([{ tool: 'connect', args: { from: 'ask_visitor', port: 'next', to: 'ask_guests' } }, steps[6]])) });
+  assert.deepStrictEqual([all.ok, all.diff.removed.length, all.blockedRemovals.length], [true, 3, 0]);
+  // put back: a removed step comes back with the links that are now empty or broken; links that were redone stay
+  const now = JSON.parse(JSON.stringify(VISIT));
+  now.nodes = now.nodes.filter((n) => n.id !== 'ask_guests' && n.id !== 'load');
+  now.nodes.find((n) => n.id === 'ask_region').next = '';
+  now.start = 'ask_visitor';
+  const g = A.restoreStep(now, VISIT, 'ask_guests');
+  assert.deepStrictEqual([g.ok, g.reconnected], [true, ['ask_region.next']]);
+  assert.strictEqual(now.nodes.find((n) => n.id === 'ask_region').next, 'ask_guests');
+  assert.deepStrictEqual(A.restoreStep(now, VISIT, 'load').reconnected, [], 'start was set again by the person, so it stays');
+  assert.ok(/already in the flow/.test(A.restoreStep(now, VISIT, 'load').error));
+  assert.ok(/was not in the earlier flow/.test(A.restoreStep(now, VISIT, 'nope').error));
+  const m = { nodes: [{ id: 'm', type: 'menu', options: [{ label: 'A', next: 'x' }, { label: 'B', next: 'y' }] }, { id: 'y', type: 'end' }] };
+  const mNow = { nodes: [{ id: 'm', type: 'menu', options: [{ label: 'A', next: '' }, { label: 'B', next: 'y' }] }, { id: 'y', type: 'end' }] };
+  m.nodes.push({ id: 'x', type: 'end' });
+  assert.deepStrictEqual(A.restoreStep(mNow, m, 'x').reconnected, ['m.option:0']);
+});
+
 test('the system prompt for a change names the selected steps and has the flow without positions', () => {
   const p = A.systemPrompt({ mode: 'change', flow: { flowId: 'f', start: 'a', nodes: [{ id: 'a', type: 'end', text: 'Bye', ui: { x: 1, y: 2 } }] }, focus: ['a'], catalog: { connectors: null } });
   assert.ok(/CHANGING an existing flow/.test(p) && /selected these steps; change them, and others only where needed: a/.test(p));
