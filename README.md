@@ -369,7 +369,7 @@ Run `my_flow.sql`. Each run creates a new version. Sessions that have already st
    | Attribute | |
    |---|---|
    | **Flow** | the flow id, e.g. `loan_application` (required) |
-   | **Version** | pins a published version; empty = the latest published (a resumed conversation on an older version starts again on the latest) |
+   | **Version** | pins a published version; empty = the active published version. Once the pinned version is retired by a newer publish (or if it is not published), the active version runs instead. A resumed conversation on another version starts again on the one a new conversation gets |
    | **Heading**, **Subheading** | header text (translatable) |
    | **Context** | page values read at start: `customer_id:P10_CUSTOMER_ID,dept:P10_DEPT` |
    | **When Finished** | Nothing (the flow's Submit node saved it), Submit Page (with **Submit Request**, default `FC_COMPLETE`), or Reload Page |
@@ -867,10 +867,16 @@ FC_EVENTS hold debug rows, creates `FC_FILES`, re-creates the packages and publi
 ```html
 <flow-chat flow="loan_application" version="3" transport="apex"></flow-chat>
 ```
-Without `version` the latest published version is used. A pinned version must be published (not a
-draft or retired), otherwise the start fails with "Version 3 of flow … is not published". The APEX
-transport sends it as `x03`, REST as `"version"` in the body, and `fc_engine.start_session` takes it
-as `p_version`. A conversation always stays on the version it started with.
+Without `version` the latest published version is used. The APEX transport sends it as `x03`, REST as
+`"version"` in the body, and `fc_engine.start_session` takes it as `p_version`. A conversation always
+stays on the version it started with.
+
+Publishing a new version retires the older ones, so only one version is published at a time.
+- **Chat region plug-in:** the region's **Version** runs while it is published. Once it is retired
+  (or if it is still a draft, or does not exist), the active published version runs instead and the
+  page keeps working; with APEX debug on, the region logs which version it used.
+- **Your own `FC_START` process, REST or `fc_engine.start_session`:** a pinned version must be
+  published, otherwise the start fails with "Version 3 of flow … is not published".
 
 ### Resume after a page reload
 
@@ -885,7 +891,7 @@ as `p_version`. A conversation always stays on the version it started with.
 - If the conversation has expired, finished, or belongs to another APEX session, the widget silently
   starts a new one.
 - **Chat region plug-in:** a resumed conversation must be on the version a new one would get: the
-  region's **Version**, or the latest published version when that's empty. After you publish a new
+  region's **Version** while it is published, otherwise the active version. After you publish a new
   version (or change the pinned one), a saved conversation on the old version is dropped on the next
   reload and a new one starts on the current version. Conversations already open in a page carry on
   on their version until they end or the page is reloaded. The browser storage holds the transcript as the user saw it, so leave `resume`

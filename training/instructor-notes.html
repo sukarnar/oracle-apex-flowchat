@@ -68,7 +68,7 @@ end;</code></pre></div>
 <p><strong>L9:</strong></p>
 <ul><li>A card on the tool (layout <em>stats</em>, <code>from: &quot;$&quot;</code>, fields <code>annual</code>, <code>sick</code>), plus <code>{&quot;tool&quot;: &quot;show_card&quot;, &quot;args&quot;: {&quot;tool&quot;: &quot;get_leave_balance&quot;, &quot;args&quot;: {}}}</code> in the script.</li><li>PII on <code>start_date</code> shows <code>[PII_1]</code> in the debug event's messages.</li></ul>
 <p><strong>L10:</strong></p>
-<ul><li>Pinning: the region's <strong>Version</strong> = 1.</li><li>A context variable is declared in the flow settings, and the region's <strong>Context</strong> is <code>branch_hint:P20_BRANCH_HINT</code>.</li></ul>
+<ul><li>Pinning: the region's <strong>Version</strong> = 1. After v2 is published, v1 is retired and the region runs v2: a pin holds a version only while it is the published one.</li><li>A context variable is declared in the flow settings, and the region's <strong>Context</strong> is <code>branch_hint:P20_BRANCH_HINT</code>.</li></ul>
 <p><strong>L12:</strong> The solution is in <code>training/labs/L12/solution.json</code>. Accept any design that passes the checker and the self-review checklist. Good discussion points:</p>
 <ul><li>Is the email after the Submit (so it carries the reference) or before?</li><li>Should traveller emails be PII?</li><li>What happens on Back from the travellers list?</li></ul>
 <h2 id="assessment">Assessment</h2>

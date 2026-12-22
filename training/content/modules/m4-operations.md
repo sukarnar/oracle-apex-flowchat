@@ -37,7 +37,7 @@ The region has its own AJAX callback. It starts only the flow set on the region 
 
 - **Publish** needs a Checklist with no errors, and the server checks the structure again.
 - A conversation always finishes on the version it started with, so publishing mid-day is safe.
-- **Pin** a version on a region (*Version* = 3) to hold a page on a known version while you try the next one elsewhere.
+- **Pin** a version on a region (*Version* = 3) to make sure the page runs that version. Publishing a newer version retires it, and the chat region then runs the active version instead, so a page never breaks on a retired pin.
 - **Concurrent edits:** saving sends the version you started from. If a colleague saved in the meantime, you're asked before anything is overwritten.
 
 ## Moving flows between environments: packages
