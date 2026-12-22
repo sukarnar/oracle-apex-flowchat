@@ -4330,7 +4330,10 @@
   // designer/flowchat-assist.js (window.FlowChatAssist) runs the model's work on a draft; this is the tab around it.
   // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
   // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
-  const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, last: '', needsDesc: {} };
+  const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, needsDesc: {},
+    rounds: [], roundsFlow: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
+  const lastRound = () => AS.rounds[AS.rounds.length - 1];
+  function assistStartOver() { AS.rounds = []; AS.roundsFlow = null; AS.needsDesc = {}; }
   const ASSIST_EXAMPLES = [
     'A leave request: leave type (annual, sick, unpaid), first day, number of working days and an optional note. Ask for a reason when it is more than 10 days. Show a summary, then submit it.',
     'An IT equipment request: what is needed (laptop, monitor, headset, other), why, and the cost centre. Requests over 1000 EUR need the manager\'s email. Then a summary and submit.',
@@ -4389,6 +4392,9 @@
     const sel1 = S.sel && S.sel.kind === 'node' && byId(S.sel.id) ? S.sel.id : null;
     body.append(F('What to do', sel([['new', 'Create a new flow'], ['change', 'Change this flow']], AS.mode, (v) => { AS.mode = v; renderAssist(); })));
     if (AS.mode === 'new' && !flowIsEmpty()) body.append(h('p', { class: 'hint', text: 'The new flow replaces the one on the canvas. Undo brings it back.' }));
+    if (AS.mode === 'change' && AS.rounds.length && AS.roundsFlow === S.flow.flowId) body.append(h('div', { class: 'rowx assist-convo' },
+      h('span', { class: 'hint', text: 'The assistant remembers your ' + (AS.rounds.length === 1 ? 'request' : AS.rounds.length + ' requests') + ' on this flow, and what it did.' }),
+      h('button', { class: 'btn', text: 'Start over', title: 'Forget the earlier requests; the next one starts a new conversation', onclick: () => { assistStartOver(); renderAssist(); } })));
     const ta = h('textarea', { class: 'in', rows: 6, placeholder: AS.mode === 'new' ? ASSIST_EXAMPLES[0] : 'Make the phone number optional, and send claims over 500 EUR to a manager first.' });
     ta.value = AS.request;
     ta.addEventListener('input', () => { AS.request = ta.value; });
@@ -4438,12 +4444,13 @@
     if (!prov) return;
     if (AS.review) assistKeep(true);    // asking for changes builds on the draft on the canvas
     const mode = AS.mode;
+    if (mode === 'new' || AS.roundsFlow !== S.flow.flowId) assistStartOver();
     AS.running = true; AS.log = []; AS.error = ''; AS.abort = { aborted: false };
     AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     renderAssist();
     let first = true;
     const res = await A.run({
-      request: AS.last && mode === 'change' ? 'Earlier in this conversation you did this: ' + AS.last + '\n\nNow: ' + request : request,
+      request, history: A.historyFrom(AS.rounds),
       mode, flow: S.flow, focus: mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog(), schema: await assistSchema(), check: checkDraft,
       toolMode: prov.toolMode === 'json' ? 'json' : 'native', signal: AS.abort,
       callModel: (r) => {
@@ -4483,8 +4490,10 @@
     S.sel = null;
     // what the model said a missing item should do is kept for later rounds, which may not repeat it
     (res.needsSetup || []).forEach((x) => { const k = x.kind + ':' + x.id; if (x.description) AS.needsDesc[k] = x.description; else if (AS.needsDesc[k]) x.description = AS.needsDesc[k]; });
+    AS.rounds.push(res.round || { request: '', ok: res.ok, summary: res.summary, actions: res.actions || [] });
+    if (AS.rounds.length > 20) AS.rounds.shift();
+    AS.roundsFlow = draft.flowId;
     AS.review = { res, snapshot, db };
-    AS.last = res.summary || '';
     AS.mode = 'change';    // follow-up requests change this draft
     testEngine = null;
     renderAll();
@@ -4521,6 +4530,7 @@
     return card;
   }
   function assistKeep(quiet) {
+    if (lastRound()) lastRound().outcome = 'kept';
     AS.review = null;
     renderCanvas();
     if (!quiet) { renderAssist(); toast('Kept. Undo still brings back the flow from before the draft.'); }
@@ -4531,7 +4541,10 @@
     if (S.undo[S.undo.length - 1] === snap) S.undo.pop();
     S.flow = JSON.parse(snap);
     S.db = AS.review.db;
-    AS.review = null; AS.last = ''; AS.mode = null;
+    if (lastRound()) lastRound().outcome = 'discarded';
+    // a discarded new flow has nothing to do with the flow that is back; a discarded change is part of its conversation
+    if (AS.review.res.mode === 'new') assistStartOver(); else AS.roundsFlow = S.flow.flowId;
+    AS.review = null; AS.mode = null;
     S.sel = null; testEngine = null;
     renderAll();
     renderDbStatus();
@@ -4558,12 +4571,15 @@
     const A = window.FlowChatAssist;
     let p;
     try { p = A.parsePasted(text); } catch (e) { AS.error = e.message; renderAssist(); return; }
+    const asked = AS.request.trim();
     AS.error = ''; AS.request = '';
+    if (AS.mode === 'new' || AS.roundsFlow !== S.flow.flowId) assistStartOver();
     const before = AS.mode === 'new' ? null : S.flow;
     if (AS.mode === 'change' && S.flow.flowId) p.flow.flowId = S.flow.flowId;
     const cat = assistCatalog();
     assistShow({ ok: true, mode: AS.mode, draft: p.flow, summary: p.summary, needsSetup: A.needsSetup(p.flow, cat, p.needsSetup),
-      diff: A.diffFlows(before, p.flow), problems: checkDraft(p.flow), calls: 0, usage: null });
+      diff: A.diffFlows(before, p.flow), problems: checkDraft(p.flow), calls: 0, usage: null,
+      round: { request: asked || '(pasted from another assistant)', ok: true, summary: p.summary, actions: [], outcome: '' } });
   }
 
   // ======================================================================== json tab

@@ -1280,8 +1280,10 @@ The designer's **Assistant** tab turns a description into a flow, or changes the
   finish while the Checklist has errors (after 3 refusals it stops and shows the draft as unfinished).
 - The draft then appears on the canvas: new steps are marked **NEW** (green), changed ones **CHANGED**
   (amber), and the tab lists what was removed. **Keep** keeps it, **Discard** puts back the flow as it
-  was, and **Undo** still works after Keep. Ask for more changes in the same box. Nothing is saved
-  in the database or published until you do it yourself.
+  was, and **Undo** still works after Keep. Ask for more changes in the same box: the assistant
+  remembers your earlier requests on this flow, what it did and whether you kept it, so "make that
+  optional" works (**Start over** forgets them). Steps it inserts push the rest of their path down,
+  so the flow stays in one column. Nothing is saved in the database or published until you do it yourself.
 - **Needs setup:** the assistant never creates connectors, lookup lists, data sources or other
   registry entries. Ids it uses that are not registered are listed, with what the model thinks they
   should do. In file mode the designer cannot check the registry, so it lists every id it uses.

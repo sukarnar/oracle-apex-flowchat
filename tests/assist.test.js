@@ -101,7 +101,7 @@ test('ids that are not registered are listed under Needs setup, with the model\'
   assert.ok(unknown.every((x) => x.checked === false) && unknown.length === 2);
 });
 
-test('changing a flow: edits, connections, removed steps, unchanged layout, new steps placed below their predecessor', async () => {
+test('changing a flow: edits, connections, removed steps; inserted steps push the rest of the path down', async () => {
   const before = JSON.parse(JSON.stringify((await A.run({ request: 'x', mode: 'new', catalog: CATALOG, check, callModel: scripted(BUILD) })).draft));
   before.nodes.forEach((n, i) => { n.ui = { x: 0, y: i * 155 }; });
   const r = await A.run({ request: 'Ask for a reason when it is more than 5 days, and drop the welcome', mode: 'change', flow: before, focus: ['ask_days'], catalog: CATALOG, check,
@@ -125,10 +125,70 @@ test('changing a flow: edits, connections, removed steps, unchanged layout, new 
   // the system prompt says it changes a flow, names the selected step and carries the flow without positions
   const left = A.placeNewSteps(r.draft);
   assert.strictEqual(left, 0);
-  const from = r.draft.nodes.find((n) => n.id === 'ask_from'), cond = r.draft.nodes.find((n) => n.id === 'long');
-  assert.strictEqual(cond.ui.y, from.ui.y + 155);   // below ask_from; moved right because review already sits there
-  assert.strictEqual(cond.ui.x, from.ui.x + 300);
-  assert.deepStrictEqual(r.draft.nodes.find((n) => n.id === 'review').ui, before.nodes.find((n) => n.id === 'review').ui);
+  // before: ask_days 155, ask_from 310, review 465, save 620, done 775 (all at x 0). "long" and "ask_reason" go
+  // between ask_from and review in one straight column, and review, save and done move two rows down.
+  const ui = (id) => r.draft.nodes.find((n) => n.id === id).ui;
+  assert.deepStrictEqual(['ask_days', 'ask_from', 'long', 'ask_reason', 'review', 'save', 'done'].map((id) => [id, ui(id).x, ui(id).y]),
+    [['ask_days', 0, 155], ['ask_from', 0, 310], ['long', 0, 465], ['ask_reason', 0, 620], ['review', 0, 775], ['save', 0, 930], ['done', 0, 1085]]);
+});
+
+test('layout: a new step beside another path goes to the right; steps above the insertion do not move', () => {
+  // a menu with two paths; a new step after option b lands where option a's next step is, so it moves right
+  const f = { flowId: 'f', start: 'm', nodes: [
+    { id: 'm', type: 'menu', prompt: 'Which?', options: [{ label: 'A', value: 'a', next: 'a1' }, { label: 'B', value: 'b', next: 'b1' }], ui: { x: 0, y: 0 } },
+    { id: 'a1', type: 'message', text: 'A', next: 'bye', ui: { x: 0, y: 155 } },
+    { id: 'b1', type: 'message', text: 'B', next: 'bye', ui: { x: 300, y: 155 } },
+    { id: 'a2', type: 'message', text: 'A again', next: 'bye', ui: { x: 0, y: 310 } },
+    { id: 'b2', type: 'message', text: 'B again', next: 'bye' },
+    { id: 'bye', type: 'end', text: 'Bye', ui: { x: 0, y: 465 } }] };
+  f.nodes[2].next = 'b2';
+  f.nodes[1].next = 'a2';
+  f.nodes.push({ id: 'b3', type: 'message', text: 'after b2', next: 'bye' });
+  f.nodes.find((n) => n.id === 'b2').next = 'b3';
+  assert.strictEqual(A.placeNewSteps(f), 0);
+  const ui = (id) => f.nodes.find((n) => n.id === id).ui;
+  assert.deepStrictEqual(ui('b2'), { x: 300, y: 310 });       // below b1; the spot is free
+  // below b2 is (300, 465): free, though "bye" is at (0, 465) in another column
+  assert.deepStrictEqual(ui('b3'), { x: 300, y: 465 });
+  assert.deepStrictEqual([ui('m'), ui('a1'), ui('a2'), ui('bye')], [{ x: 0, y: 0 }, { x: 0, y: 155 }, { x: 0, y: 310 }, { x: 0, y: 465 }]);
+  // a new step whose spot holds a step of another path goes right instead of pushing it down
+  const g = { flowId: 'g', start: 'm', nodes: [
+    { id: 'm', type: 'menu', prompt: '?', options: [{ label: 'A', value: 'a', next: 'a1' }, { label: 'B', value: 'b', next: 'x' }], ui: { x: 0, y: 0 } },
+    { id: 'a1', type: 'end', text: 'A', ui: { x: 0, y: 155 } },
+    { id: 'x', type: 'end', text: 'new' }] };
+  A.placeNewSteps(g);
+  assert.deepStrictEqual(g.nodes[2].ui, { x: 300, y: 155 });
+  assert.deepStrictEqual(g.nodes[1].ui, { x: 0, y: 155 });
+});
+
+test('follow-ups: earlier rounds go along as short request/answer pairs, with what was kept or discarded', async () => {
+  const first = await A.run({ request: 'A leave request form', mode: 'new', catalog: CATALOG, check, callModel: scripted(BUILD) });
+  assert.strictEqual(first.round.request, 'A leave request form');
+  assert.ok(first.round.ok && first.round.actions.length > 5);
+  first.round.outcome = 'kept';
+  const hist = A.historyFrom([first.round]);
+  assert.deepStrictEqual(hist.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.strictEqual(hist[0].content, 'A leave request form');
+  assert.ok(/^A leave request: days, first day/.test(hist[1].content), hist[1].content);
+  assert.ok(/- Added ask step ask_from/.test(hist[1].content) && /kept this draft/.test(hist[1].content));
+  assert.ok(!/Read how|Retry needed|Checklist:|Finished/.test(hist[1].content), 'reads, retries and checks are left out');
+  assert.ok(/flow in the system prompt is the flow as it is now/.test(hist[2].content));
+  // the follow-up sends them between the system prompt and the new request
+  const seen = [];
+  const second = await A.run({ request: 'Make that optional', mode: 'change', flow: first.draft, history: hist, catalog: CATALOG, check, callModel: scripted([
+    { tool: 'update_step', args: { id: 'ask_from', changes: { optional: true } } },
+    { tool: 'finish', args: { summary: 'The first day is optional.' } }], seen) });
+  assert.strictEqual(second.ok, true, second.error);
+  const msgs = seen[0].messages;
+  assert.deepStrictEqual(msgs.map((m) => m.role), ['system', 'user', 'assistant', 'user', 'assistant', 'user']);
+  assert.strictEqual(msgs[5].content, 'Make that optional');
+  assert.ok(/Changed ask_from \(optional\)/.test(A.historyFrom([first.round, second.round])[3].content));
+  // a discarded or unfinished round says so; only the last rounds are kept; no rounds, no messages
+  const d = A.historyFrom([{ request: 'x', ok: false, error: 'Stopped.', actions: [], outcome: 'discarded' }]);
+  assert.ok(/did not finish: Stopped\./.test(d[1].content) && /discarded this draft/.test(d[1].content));
+  const many = Array.from({ length: 9 }, (_, i) => ({ request: 'r' + i, ok: true, summary: 's' + i, actions: [] }));
+  assert.strictEqual(A.historyFrom(many).filter((m) => /^r\d$/.test(m.content)).length, 6);
+  assert.deepStrictEqual(A.historyFrom([]), []);
 });
 
 test('the system prompt for a change names the selected steps and has the flow without positions', () => {
