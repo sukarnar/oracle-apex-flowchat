@@ -4331,7 +4331,8 @@
   // In APEX each model call goes through FC_DESIGNER (action aiDesign) to a model an admin allowed for the designer.
   // Without one, "Copy prompt" and "Paste the answer" let people use any chat assistant.
   const AS = { mode: null, request: '', provider: '', running: false, log: [], error: '', review: null, abort: null, session: '', pasteOpen: false, schema: undefined, needsDesc: {},
-    rounds: [], roundsFlow: null, drafts: {}, settingUp: null, images: [], question: '', report: null };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
+    rounds: [], roundsFlow: null, drafts: {}, settingUp: null, images: [], question: '', report: null,
+    style: [], styleList: null, styleCache: {}, styleOpen: false, plan: null, planDone: 0, allowRemovals: false };   // earlier requests on this flow, sent with follow-ups (FlowChatAssist.historyFrom)
   const lastRound = () => AS.rounds[AS.rounds.length - 1];
   function assistStartOver() { AS.rounds = []; AS.roundsFlow = null; AS.needsDesc = {}; }
   const ASSIST_EXAMPLES = [
@@ -4408,7 +4409,7 @@
       if (files.length) { e.preventDefault(); addImages(files); }
     });
     body.append(F(AS.review ? 'Ask for changes' : AS.mode === 'new' ? 'Describe the form' : 'What should change?', ta,
-      AS.mode === 'change' && sel1 ? 'The selected step, ' + sel1 + ', is the focus.' : null), imagesRow());
+      AS.mode === 'change' && sel1 ? 'The selected step, ' + sel1 + ', is the focus.' : null), imagesRow(), styleRow());
     if (AS.mode === 'new' && !AS.request) body.append(h('div', { class: 'rowx', style: 'flex-wrap:wrap' }, h('span', { class: 'hint', text: 'Examples:' }),
       ASSIST_EXAMPLES.map((ex, i) => h('button', { class: 'btn', text: ['Leave request', 'Equipment request', 'Visitor registration'][i], onclick: () => { AS.request = ex; renderAssist(); } }))));
 
@@ -4448,12 +4449,16 @@
     if (AS.review) assistKeep(true);    // asking for changes builds on the draft on the canvas
     const mode = AS.mode;
     if (mode === 'new' || AS.roundsFlow !== S.flow.flowId) assistStartOver();
-    AS.running = true; AS.log = []; AS.error = ''; AS.abort = { aborted: false };
+    AS.running = true; AS.log = []; AS.error = ''; AS.abort = { aborted: false }; AS.plan = null; AS.planDone = 0;
+    const allowRemovals = AS.allowRemovals; AS.allowRemovals = false;
     AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     renderAssist();
+    const examples = await styleExamples();
     let first = true;
     const res = await A.run({
-      request, images: AS.images, history: A.historyFrom(AS.rounds),
+      request, images: AS.images, history: A.historyFrom(AS.rounds), examples, allowRemovals,
+      listTables: BACKEND ? (filter) => BACKEND.call('listTables', { q: filter }) : null,
+      describeTable: BACKEND ? (name) => BACKEND.call('describeTable', { name }) : null,
       mode, flow: S.flow, focus: mode === 'change' && focusId ? [focusId] : [], catalog: assistCatalog(), schema: await assistSchema(), check: checkDraft,
       toolMode: prov.toolMode === 'json' ? 'json' : 'native', signal: AS.abort,
       callModel: (r) => {
@@ -4461,7 +4466,11 @@
         first = false;
         return p;
       },
-      onProgress: (e) => { if (e.text) { AS.log.push(e.text); renderAssistLog(); } }
+      onProgress: (e) => {
+        if (e.type === 'plan') { AS.plan = e.steps; AS.planDone = 0; renderAssistLog(); return; }
+        if (e.type === 'tool' && AS.plan && /^(add_step|update_step|remove_step|connect|set_flow)$/.test(e.name) && e.result && e.result.ok) AS.planDone = Math.min(AS.plan.length, AS.planDone + 1);
+        if (e.text) { AS.log.push(e.text); renderAssistLog(); }
+      }
     }).catch((e) => ({ ok: false, error: e.message, draft: null }));
     AS.running = false;
     if (res.error && !res.ok) AS.error = res.error + (res.draft && res.draft.nodes.length ? ' The draft so far is shown, so you can keep what is useful.' : '');
@@ -4515,7 +4524,13 @@
         h('span', { class: 'chip ai-added', text: '+' + d.added.length + ' new' }), h('span', { class: 'chip ai-changed', text: d.changed.length + ' changed' }),
         d.removed.length ? h('span', { class: 'chip', text: d.removed.length + ' removed' }) : null));
     if (r.summary) card.append(h('p', { class: 'assist-summary', text: r.summary }));
-    if (d.removed.length) card.append(h('p', { class: 'hint', text: 'Removed: ' + d.removed.join(', ') }));
+    if (r.plan && r.plan.length) card.append(h('details', { class: 'f' }, h('summary', { text: 'The plan it followed (' + r.plan.length + ' step' + (r.plan.length > 1 ? 's' : '') + ')' }), planList(r.plan, 0)));
+    if (d.removed.length) card.append(h('div', { class: 'assist-removed' }, h('span', { class: 'hint', text: 'Removed:' }),
+      d.removed.map((id) => h('span', { class: 'rm' }, h('span', { class: 'mono', text: id }),
+        h('button', { class: 'lnk', text: 'Put back', title: 'Brings this step back as it was, with the links to it', onclick: () => assistPutBack(id) })))));
+    if (r.blockedRemovals && r.blockedRemovals.length) card.append(h('div', { class: 'prob warning assist-blocked' },
+      h('div', { text: 'It also wanted to remove ' + r.blockedRemovals.join(', ') + '. Removing more than two existing steps needs your OK, so they are still there.' }),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', text: 'Allow and redo', title: 'Discards this draft and runs the same request again, allowed to remove steps', onclick: assistAllowRemovals }))));
     if (d.settings.length && r.mode !== 'new') card.append(h('p', { class: 'hint', text: 'Flow settings changed: ' + d.settings.join(', ') }));
     card.append(errs.length ? h('div', { class: 'prob error', onclick: () => setTab('check'), text: errs.length + ' Checklist error(s) are left. Open the Checklist to fix them.' })
       : h('div', { class: 'allgood', text: 'The Checklist finds no errors' + (warns ? ' (' + warns + ' warning' + (warns > 1 ? 's' : '') + ').' : '.') }));
@@ -4602,7 +4617,7 @@
       AS.session = AS.session || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
       const r = await A.draftSetup({ item: x, flow: S.flow, toolMode: prov.toolMode === 'json' ? 'json' : 'native',
         callModel: (req) => BACKEND.call('aiDesign', { provider: prov.id, messages: req.messages, tools: req.tools, session: AS.session, request: 'Set up ' + key }),
-        listTables: (filter) => BACKEND.call('listTables', { filter }), describeTable: (name) => BACKEND.call('describeTable', { name })
+        listTables: (filter) => BACKEND.call('listTables', { q: filter }), describeTable: (name) => BACKEND.call('describeTable', { name })
       }).catch((e) => ({ ok: false, error: e.message, draft }));
       AS.settingUp = null;
       if (r.ok) draft = r.draft;
@@ -4682,6 +4697,75 @@
         'Use a blank form: whatever is on the image is sent to the model. The model must be able to read images.' }));
   }
 
+  // ---- house style: up to two of the organisation's flows, sent as examples of how flows are written here
+  function styleRow() {
+    const wrap = h('details', { class: 'f assist-style', open: AS.styleOpen || AS.style.length > 0, ontoggle: (e) => { AS.styleOpen = e.target.open; if (AS.styleOpen && !AS.styleList) loadStyleList(); } },
+      h('summary', { text: 'Follow the style of' + (AS.style.length ? ': ' + AS.style.join(', ') : ' your other flows') }),
+      h('p', { class: 'hint', text: 'Pick up to two flows. The assistant follows how they are written (tone, welcome and End texts, Summary before Submit, error routes, naming), not what they ask.' }));
+    if (!AS.styleList) { wrap.append(h('p', { class: 'hint', text: AS.styleOpen ? 'Loading…' : '' })); if (AS.styleOpen) loadStyleList(); return wrap; }
+    if (!AS.styleList.length) wrap.append(h('p', { class: 'hint', text: 'No other flows yet.' }));
+    const box = h('div', { class: 'assist-style-list' });
+    AS.styleList.filter((f) => f.id !== S.flow.flowId).forEach((f) => {
+      const on = AS.style.includes(f.id);
+      box.append(h('label', { class: 'chk' + (on ? ' on' : '') },
+        h('input', { type: 'checkbox', checked: on, disabled: !on && AS.style.length >= 2, onchange: (e) => {
+          AS.style = e.target.checked ? AS.style.concat(f.id).slice(0, 2) : AS.style.filter((x) => x !== f.id); renderAssist(); } }),
+        h('span', { class: 'mono', text: f.id }), f.label && f.label !== f.id ? h('span', { class: 'hint', text: ' ' + f.label }) : null));
+    });
+    wrap.append(box);
+    return wrap;
+  }
+  async function loadStyleList() {
+    if (AS.styleLoading) return;
+    AS.styleLoading = true;
+    let list = [];
+    try {
+      if (BACKEND) list = (await BACKEND.call('listFlows')).map((f) => ({ id: f.flowId, label: f.name || '' }));
+      else list = SAMPLES.map((s) => ({ id: s.file.replace(/\.json$/, ''), label: s.label, file: s.file }));
+    } catch (e) { list = []; }
+    AS.styleList = list; AS.styleLoading = false;
+    renderAssist();
+  }
+  // -> [{name, flow}] for the chosen flows; one that cannot be read is left out, with a line in the progress list
+  async function styleExamples() {
+    const out = [];
+    for (const id of AS.style) {
+      try {
+        if (!AS.styleCache[id]) {
+          const it = (AS.styleList || []).find((f) => f.id === id) || { id };
+          AS.styleCache[id] = BACKEND ? (await BACKEND.call('loadFlow', { flowId: id })).definition
+            : await (await fetch(FLOWS_BASE + (it.file || id + '.json'))).json();
+        }
+        out.push({ name: id, flow: AS.styleCache[id] });
+      } catch (e) { AS.log.push('Could not read ' + id + ' for the style: ' + e.message); }
+    }
+    return out;
+  }
+  // The model's plan, ticked off as the tool calls come in. Shown while it works and on the draft card.
+  function planList(steps, done) {
+    return h('ol', { class: 'assist-plan' }, steps.map((s, i) => h('li', { class: i < done ? 'done' : '', text: s })));
+  }
+  // Puts back one removed step from the flow as it was before the draft, with the links to it.
+  function assistPutBack(id) {
+    const A = window.FlowChatAssist, rv = AS.review;
+    const before = JSON.parse(rv.snapshot);
+    const r = A.restoreStep(S.flow, before, id);
+    if (!r.ok) { toast(r.error); return; }
+    normalize();
+    rv.res.diff = A.diffFlows(before, S.flow);
+    rv.res.problems = checkDraft(S.flow);
+    renderAll(); renderAssist(); markDirty(); save();
+    toast('Put back ' + id + (r.reconnected.length ? ', linked from ' + r.reconnected.join(', ') : '') + '.');
+  }
+  // Runs the same request again, now allowed to remove as many existing steps as it needs.
+  function assistAllowRemovals() {
+    const req = (lastRound() && lastRound().request) || '';
+    assistDiscard();
+    AS.rounds.pop();    // the same request runs again; the discarded try is not history
+    AS.request = req; AS.allowRemovals = true; AS.mode = 'change';
+    assistRun(null);
+  }
+
   // ---- explain or review this flow (read only); each finding can be handed to "change" mode with one click.
   function renderReviewMode(body, provs) {
     const q = h('textarea', { class: 'in', rows: 3, placeholder: 'Is it ready for a public page? Is the wording right for customers?' });
@@ -4705,6 +4789,7 @@
         h('button', { class: 'btn', text: 'Copy explain prompt', onclick: () => copyReviewPack('explain') }))));
   }
   function progressBlock(body) {
+    if (AS.running && AS.plan) body.append(h('h4', { class: 'sub', text: 'Plan' }), planList(AS.plan, AS.planDone));
     if (AS.running || AS.log.length) {
       const log = h('ol', { class: 'assist-log', id: 'fcd-assistLog' });
       AS.log.forEach((t) => log.append(h('li', { class: /^Retry needed/.test(t) ? 'retry' : '', text: t })));

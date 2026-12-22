@@ -100,7 +100,7 @@ tests/      engine.test.js           node tests/engine.test.js
             kb_test.sql              FC_KB on a 23ai / 26ai database: ingest, retrieve, roles, replace (prints PASS/FAIL)
             chat-uploads.test.js     node tests/chat-uploads.test.js (Chat files: limits, scanned PDF, citations, restart; totals with row filters; chat figures)
             expense-chat.test.js     node tests/expense-chat.test.js (the chat demo sample, run with its own Test script)
-            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, images, explain and review, changes, JSON mode, copy/paste)
+            assist.test.js           node tests/assist.test.js (design assistant, scripted model: tools, Checklist refusals, Needs setup and its drafts, images, explain and review, plan, table columns, house style, removals, changes, JSON mode, copy/paste)
             chat_phase3_test.sql     FC_DATA.SUMMARISE_ROWS (row filter, masked fields) and FC_KB.UPLOAD_JSON on a database (prints PASS/FAIL)
             agent.test.js            node tests/agent.test.js (Agent node, scripted model: questions, tools, confirm, finish, handoff, limits, JSON mode, pick_record, show_card, files, PII placeholders, set_field, REST tools)
             apex-embed-test.html     designer inside a page-wide form, like APEX
@@ -1293,6 +1293,18 @@ The designer's **Assistant** tab turns a description into a flow, or changes the
   remembers your earlier requests on this flow, what it did and whether you kept it, so "make that
   optional" works (**Start over** forgets them). Steps it inserts push the rest of their path down,
   so the flow stays in one column. Nothing is saved in the database or published until you do it yourself.
+- **Its plan first:** the assistant starts by saying what it will add, change or remove. The plan
+  shows under **Progress** and is ticked off as it works; the draft card keeps it.
+- **Real table columns:** in the database designer the assistant can list tables and read their
+  columns (names and types, never data). When the request names a table, or the answers are saved
+  into one, it asks for those fields with matching inputs: a NUMBER becomes a number, a DATE a date,
+  VARCHAR2(n) text with that maximum length, and NOT NULL makes the answer required.
+- **Follow the style of:** tick up to two of your flows (or samples, in file mode). The assistant
+  follows how they are written, such as tone, welcome and End texts, Summary before Submit, error
+  routes and naming, but not what they ask.
+- **Removing steps:** a draft may remove at most two steps that were already in the flow. When it
+  wanted to remove more, the card says which; **Allow and redo** runs the same request again without
+  that limit. **Put back** next to a removed step brings it back as it was, with the links to it.
 - **Explain or review this flow:** a third choice in **What to do**. It changes nothing.
   - **Review it** lists problems and suggestions, each tied to a step: missing fields, unclear wording,
     the wrong kind of answer or no limits, unhandled errors, personal data not marked, public pages
