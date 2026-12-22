@@ -1,0 +1,2 @@
+# ONNX model zips are over GitHub's 100 MB limit; download them as db/28_kb_onnx_setup.sql describes
+onnx/*.zip
